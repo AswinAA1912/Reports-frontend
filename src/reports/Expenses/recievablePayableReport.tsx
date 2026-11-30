@@ -102,7 +102,7 @@ const INITIAL_DEFAULT_SCALES: AgingScale[] = [
 const OutstandingManagementReport: React.FC = () => {
     const today = dayjs().format("YYYY-MM-DD");
 
-    // Toggle: Abstract = Receivable (CR), Expanded = Payable (DR)
+    // Toggle: Abstract = Receivable (DR), Expanded = Payable (CR)
     const [toggleMode, setToggleMode] = useState<ToggleMode>("Abstract");
     const [rawRows, setRawRows] = useState<OutstandingManagementItem[]>([]);
     const [loading, setLoading] = useState(false);
@@ -157,8 +157,8 @@ const OutstandingManagementReport: React.FC = () => {
 
     /* ================= FILTER BY TOGGLE MODE ================= */
 
-    // "CR_DR": "CR" show Cr fully as Recievable and DR as Payable
-    const targetCrDr = toggleMode === "Abstract" ? "CR" : "DR";
+    // In standard accounting: DR represents Receivable (Sundry Debtors) and CR represents Payable (Sundry Creditors)
+    const targetCrDr = toggleMode === "Abstract" ? "DR" : "CR";
     const amountColumnTitle = toggleMode === "Abstract" ? "Recievable Amt" : "Payable Amt";
     const reportTitle = toggleMode === "Abstract" ? "RECIEVABLE PAYABLE - Receivable" : "RECIEVABLE PAYABLE - Payable";
 

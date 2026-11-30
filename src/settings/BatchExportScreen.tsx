@@ -55,7 +55,6 @@ import { toast } from "react-toastify";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import * as XLSX from "xlsx-js-style";
-
 import Header from "../Layout/Header";
 import { MenuService } from "../services/menus.service";
 import { SettingsService } from "../services/reportSettings.services";
@@ -314,19 +313,13 @@ const CASHBOX_CREDIT_GROUPS: CashBoxGroupConfig[] = [
 
 /* ================= GLOBAL EXPORT FORMATTING HELPERS ================= */
 
-let cachedNirmalaBase64: string | null = null;
-/**
- * Loads Nirmala TrueType font (with complete Tamil Unicode glyph range support)
- * and returns it as a base64 string for jsPDF embedding.
- */
-async function loadNirmalaFont(): Promise<string | null> {
-    if (cachedNirmalaBase64) return cachedNirmalaBase64;
+let cachedNotoRegularBase64: string | null = null;
+let cachedNotoBoldBase64: string | null = null;
+
+async function fetchFontAsBase64(url: string): Promise<string | null> {
     try {
-        const res = await fetch("/Nirmala.ttf");
-        if (!res.ok) {
-            console.warn("Could not fetch /Nirmala.ttf: HTTP", res.status);
-            return null;
-        }
+        const res = await fetch(url);
+        if (!res.ok) return null;
         const buffer = await res.arrayBuffer();
         let binary = "";
         const bytes = new Uint8Array(buffer);
@@ -335,12 +328,28 @@ async function loadNirmalaFont(): Promise<string | null> {
         for (let i = 0; i < len; i += chunkSize) {
             binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)));
         }
-        cachedNirmalaBase64 = btoa(binary);
-        return cachedNirmalaBase64;
+        return btoa(binary);
     } catch (e) {
-        console.warn("Failed to load Nirmala Tamil font:", e);
+        console.warn(`Failed to fetch font ${url}:`, e);
         return null;
     }
+}
+
+/**
+ * Loads Noto Sans Tamil TrueType fonts (Regular & Bold)
+ * and returns them as base64 strings for jsPDF embedding.
+ */
+async function loadNotoSansTamilFonts(): Promise<{ regular: string | null; bold: string | null }> {
+    if (!cachedNotoRegularBase64) {
+        cachedNotoRegularBase64 = await fetchFontAsBase64("/NotoSansTamil-Regular.ttf") || await fetchFontAsBase64("/prosans.ttf");
+    }
+    if (!cachedNotoBoldBase64) {
+        cachedNotoBoldBase64 = await fetchFontAsBase64("/NotoSansTamil-Bold.ttf") || cachedNotoRegularBase64;
+    }
+    return {
+        regular: cachedNotoRegularBase64,
+        bold: cachedNotoBoldBase64,
+    };
 }
 
 /**
@@ -419,8 +428,9 @@ export const getDynamicTableStyles = (
     printableWidth: number = 277
 ) => {
     const totalCols = headers.length; // includes S.No
-    const pdfFontSize = totalCols > 15 ? 8 : totalCols > 12 ? 9 : totalCols > 9 ? 10 : 12;
-    const cellPad = totalCols > 15 ? 0.8 : totalCols > 12 ? 1.0 : 1.5;
+    // Enhanced font size and cell padding for clearer, sharper Tamil and English rendering
+    const pdfFontSize = totalCols > 15 ? 8.5 : totalCols > 12 ? 9.5 : totalCols > 9 ? 10.5 : 12;
+    const cellPad = totalCols > 15 ? 1.2 : totalCols > 12 ? 1.6 : 2.2;
 
     // Relative weight calculation
     const weights: number[] = [0.8]; // S.No index 0
@@ -430,27 +440,29 @@ export const getDynamicTableStyles = (
         if (/(?:s_no|sno|idx)/.test(k)) {
             weights.push(0.8);
         } else if (/(?:date|do_date|created_on|inv_date|invoice_date|ledger_date)/.test(k)) {
-            weights.push(1.3);
-        } else if (/(?:bags|qty|quantity|rate|billedrate|itemrate|amount|total)/.test(k)) {
-            weights.push(1.0);
+            weights.push(1.4);
+        } else if (/(?:bags|qty|quantity|rate|billedrate|itemrate|amount|total|diff)/.test(k)) {
+            weights.push(1.1);
         } else if (/(?:trip_no|status|uom|follow_up)/.test(k)) {
             weights.push(1.2);
         } else if (/(?:do_inv_no|invoice_no|inv_no)/.test(k)) {
-            weights.push(1.8);
+            weights.push(2.0);
         } else if (/(?:vouchertypeget|voucher_type|branch)/.test(k)) {
             weights.push(1.8);
         } else if (/(?:godown|godown_name)/.test(k)) {
-            weights.push(1.6);
+            weights.push(1.8);
         } else if (/(?:staff_load|loadman|load_man)/.test(k)) {
-            weights.push(2.0);
+            weights.push(2.2);
         } else if (/(?:staff_transport|transport)/.test(k)) {
-            weights.push(4.0); // Sufficient width to prevent truncation and allow 2-3 line wrapping
-        } else if (/(?:retailer|retailernameget|party|party_name|product_name|pos_item_name|item_name|narration)/.test(k)) {
-            weights.push(3.5); // Wide columns that wrap across 2-3 lines
+            weights.push(4.2); // Sufficient width to prevent truncation and allow 2-3 line wrapping
+        } else if (/(?:retailer|retailernameget|party|party_name|narration)/.test(k)) {
+            weights.push(4.0); // Wide columns that wrap across 2-3 lines
+        } else if (/(?:product_name|pos_item_name|item_name|stock_item)/.test(k)) {
+            weights.push(4.5); // Ample space for Tamil script item names
         } else if (/(?:staff_)/.test(k)) {
             weights.push(3.0);
         } else {
-            weights.push(2.0);
+            weights.push(2.2);
         }
     });
 
@@ -531,15 +543,15 @@ const styleCashBoxWorksheet = (ws: XLSX.WorkSheet) => {
             if (!cell) continue;
 
             cell.s = cell.s || {};
-            cell.s.font = { name: "Arial", sz: 10, color: { rgb: "000000" } };
+            cell.s.font = { name: "prosans", sz: 10, color: { rgb: "000000" } };
             cell.s.border = borderStyle;
 
             if (R === 0) {
-                cell.s.font = { name: "Arial", sz: 12, bold: true, color: { rgb: "FFFFFF" } };
+                cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "FFFFFF" } };
                 cell.s.fill = { fgColor: { rgb: "1E3A8A" } };
                 cell.s.alignment = { horizontal: "center", vertical: "center" };
             } else if (R === 2) {
-                cell.s.font = { name: "Arial", sz: 10, bold: true, color: { rgb: "FFFFFF" } };
+                cell.s.font = { name: "prosans", sz: 10, bold: true, color: { rgb: "FFFFFF" } };
                 cell.s.fill = { fgColor: { rgb: "1E3A8A" } };
                 cell.s.alignment = { horizontal: "center", vertical: "center" };
             } else {
@@ -549,10 +561,10 @@ const styleCashBoxWorksheet = (ws: XLSX.WorkSheet) => {
                 const isCreditGroupHeader = CASHBOX_CREDIT_GROUPS.some(g => g.label === particularsValCredit);
 
                 if (isDebitOpeningOrClosing || isCreditOpeningOrClosing) {
-                    cell.s.font = { name: "Arial", sz: 10, bold: true, color: { rgb: "B45309" } };
+                    cell.s.font = { name: "prosans", sz: 10, bold: true, color: { rgb: "B45309" } };
                     cell.s.fill = { fgColor: { rgb: "EEEEEE" } };
                 } else if (isDebitGroupHeader || isCreditGroupHeader) {
-                    cell.s.font = { name: "Arial", sz: 10, bold: true, color: { rgb: "1E3A8A" } };
+                    cell.s.font = { name: "prosans", sz: 10, bold: true, color: { rgb: "1E3A8A" } };
                     cell.s.fill = { fgColor: { rgb: "E2E8F0" } };
                 }
 
@@ -2456,42 +2468,42 @@ const BatchExportScreen: React.FC = () => {
                                 right: { style: "thin", color: { rgb: "000000" } }
                             };
                             const headerStyle = {
-                                font: { bold: true, sz: 12, name: "Calibri", color: { rgb: "000000" } },
+                                font: { bold: true, sz: 12, name: "prosans", color: { rgb: "000000" } },
                                 fill: { fgColor: { rgb: "FFFF00" } },
                                 alignment: { horizontal: "center", vertical: "center" },
                                 border: borderAll
                             };
                             const colHeaderStyle = {
-                                font: { bold: true, sz: 12, name: "Calibri", color: { rgb: "000000" } },
+                                font: { bold: true, sz: 12, name: "prosans", color: { rgb: "000000" } },
                                 fill: { fgColor: { rgb: "FFFF00" } },
                                 alignment: { horizontal: "center", vertical: "center" },
                                 border: borderAll
                             };
                             const groupStyle = {
-                                font: { bold: true, sz: 11, name: "Calibri", color: { rgb: "000000" } },
+                                font: { bold: true, sz: 11, name: "prosans", color: { rgb: "000000" } },
                                 alignment: { horizontal: "left", vertical: "center" },
                                 border: borderAll
                             };
                             const subGroupStyle = {
-                                font: { sz: 11, name: "Calibri", color: { rgb: "000000" } },
+                                font: { sz: 11, name: "prosans", color: { rgb: "000000" } },
                                 alignment: { horizontal: "left", vertical: "center" },
                                 border: borderAll
                             };
                             const amountStyle = {
-                                font: { sz: 11, name: "Calibri", color: { rgb: "000000" } },
+                                font: { sz: 11, name: "prosans", color: { rgb: "000000" } },
                                 alignment: { horizontal: "right", vertical: "center" },
                                 border: borderAll,
                                 numFmt: "#,##0.00"
                             };
                             const blankBorderedCell = { border: borderAll };
                             const footerTitleStyle = {
-                                font: { bold: true, sz: 12, name: "Calibri", color: { rgb: "000000" } },
+                                font: { bold: true, sz: 12, name: "prosans", color: { rgb: "000000" } },
                                 fill: { fgColor: { rgb: "FFFF00" } },
                                 alignment: { horizontal: "center", vertical: "center" },
                                 border: borderAll
                             };
                             const footerAmountStyle = {
-                                font: { bold: true, sz: 12, name: "Calibri", color: { rgb: "000000" } },
+                                font: { bold: true, sz: 12, name: "prosans", color: { rgb: "000000" } },
                                 fill: { fgColor: { rgb: "FFFF00" } },
                                 alignment: { horizontal: "right", vertical: "center" },
                                 border: borderAll,
@@ -2647,14 +2659,14 @@ const BatchExportScreen: React.FC = () => {
                                     if (R === 0) {
                                         cell.s = {
                                             fill: { fgColor: { rgb: "FFFF00" } },
-                                            font: { name: "Calibri", sz: 12, bold: true, color: { rgb: "000000" } },
+                                            font: { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } },
                                             alignment: { horizontal: C === 0 ? "center" : "center", vertical: "center" },
                                             border: borderAll
                                         };
                                     } else {
                                         const isNumeric = typeof cell.v === "number";
                                         cell.s = {
-                                            font: { name: "Calibri", sz: 11, color: { rgb: "000000" } },
+                                            font: { name: "prosans", sz: 11, color: { rgb: "000000" } },
                                             alignment: {
                                                 horizontal: C === 0 ? "center" : isNumeric ? "right" : "left",
                                                 vertical: "center"
@@ -2827,7 +2839,7 @@ const BatchExportScreen: React.FC = () => {
                                 if (!cell) continue;
 
                                 cell.s = {
-                                    font: { name: "Calibri", sz: 11 },
+                                    font: { name: "prosans", sz: 11 },
                                     border: {
                                         top: { style: "thin", color: { rgb: "000000" } },
                                         bottom: { style: "thin", color: { rgb: "000000" } },
@@ -2838,21 +2850,21 @@ const BatchExportScreen: React.FC = () => {
 
                                 if (R === 0) {
                                     cell.s.fill = { fgColor: { rgb: "FFFF00" } };
-                                    cell.s.font = { name: "Calibri", sz: 12, bold: true, color: { rgb: "000000" } };
+                                    cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
                                     cell.s.alignment = { horizontal: "center", vertical: "center" };
                                 } else if (R === 1) {
                                     cell.s.fill = { fgColor: { rgb: "FFFF00" } };
-                                    cell.s.font = { name: "Calibri", sz: 12, bold: true, color: { rgb: "000000" } };
+                                    cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
                                     cell.s.alignment = { horizontal: C === 0 ? "left" : "center", vertical: "center" };
                                 } else if (R === 2) {
                                     cell.s.fill = { fgColor: { rgb: "EFF6FF" } };
-                                    cell.s.font = { name: "Calibri", sz: 12, bold: true, color: { rgb: "1E3A8A" } };
+                                    cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "1E3A8A" } };
                                     cell.s.alignment = { horizontal: C === 0 ? "left" : "right" };
                                 } else {
                                     const rowData = flattenedRows[R - 3];
                                     if (rowData && rowData.__group) {
                                         cell.s.fill = { fgColor: { rgb: "F1F5F9" } };
-                                        cell.s.font = { name: "Calibri", sz: 11, bold: true, color: { rgb: "0F172A" } };
+                                        cell.s.font = { name: "prosans", sz: 11, bold: true, color: { rgb: "0F172A" } };
                                         cell.s.alignment = { horizontal: C === 0 ? "left" : "right" };
                                     } else {
                                         if (C === 1) cell.s.alignment = { horizontal: "center" };
@@ -2911,7 +2923,7 @@ const BatchExportScreen: React.FC = () => {
                                 if (!cell) continue;
 
                                 cell.s = {
-                                    font: { name: "Calibri", sz: 11 },
+                                    font: { name: "prosans", sz: 11 },
                                     border: {
                                         top: { style: "thin", color: { rgb: "000000" } },
                                         bottom: { style: "thin", color: { rgb: "000000" } },
@@ -2922,15 +2934,15 @@ const BatchExportScreen: React.FC = () => {
 
                                 if (R === 0) {
                                     cell.s.fill = { fgColor: { rgb: "FFFF00" } };
-                                    cell.s.font = { name: "Calibri", sz: 12, bold: true, color: { rgb: "000000" } };
+                                    cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
                                     cell.s.alignment = { horizontal: "center", vertical: "center" };
                                 } else if (R === 1) {
                                     cell.s.fill = { fgColor: { rgb: "FFFF00" } };
-                                    cell.s.font = { name: "Calibri", sz: 12, bold: true, color: { rgb: "000000" } };
+                                    cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
                                     cell.s.alignment = { horizontal: C === 0 || C === 3 ? "center" : "left", vertical: "center" };
                                 } else if (R === currentGroupRow) {
                                     cell.s.fill = { fgColor: { rgb: "DBEAFE" } };
-                                    cell.s.font = { name: "Calibri", sz: 11, bold: true, color: { rgb: "1E3A8A" } };
+                                    cell.s.font = { name: "prosans", sz: 11, bold: true, color: { rgb: "1E3A8A" } };
                                     cell.s.alignment = { horizontal: "left", vertical: "center" };
                                 } else {
                                     if (C === 0 || C === 1) {
@@ -3022,21 +3034,21 @@ const BatchExportScreen: React.FC = () => {
                                     if (isHeader) {
                                         cell.s = {
                                             fill: { fgColor: { rgb: "FFFF00" } },
-                                            font: { name: "Calibri", sz: 12, bold: true, color: { rgb: "000000" } },
+                                            font: { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } },
                                             alignment: { horizontal: C === 0 ? "center" : "left", vertical: "center" },
                                             border: borderAll,
                                         };
                                     } else if (isGroup) {
                                         cell.s = {
                                             fill: { fgColor: { rgb: "F1F5F9" } },
-                                            font: { name: "Calibri", sz: 11, bold: true, color: { rgb: "1E3A8A" } },
+                                            font: { name: "prosans", sz: 11, bold: true, color: { rgb: "1E3A8A" } },
                                             alignment: { horizontal: C === 0 ? "center" : typeof cell.v === "number" ? "right" : "left", vertical: "center" },
                                             border: borderAll,
                                         };
                                     } else {
                                         const isNumeric = typeof cell.v === "number";
                                         cell.s = {
-                                            font: { name: "Calibri", sz: 11, color: { rgb: "000000" } },
+                                            font: { name: "prosans", sz: 11, color: { rgb: "000000" } },
                                             alignment: {
                                                 horizontal: C === 0 ? "center" : isNumeric ? "right" : "left",
                                                 vertical: "center",
@@ -3123,7 +3135,7 @@ const BatchExportScreen: React.FC = () => {
                                         // Header row: Yellow background (#FFFF00), black bold font, bordered box
                                         cell.s = {
                                             fill: { fgColor: { rgb: "FFFF00" } },
-                                            font: { name: "Calibri", sz: headerFontSize, bold: true, color: { rgb: "000000" } },
+                                            font: { name: "prosans", sz: headerFontSize, bold: true, color: { rgb: "000000" } },
                                             alignment: { horizontal: C === 0 ? "center" : "center", vertical: "center" },
                                             border: borderAll,
                                         };
@@ -3131,7 +3143,7 @@ const BatchExportScreen: React.FC = () => {
                                         // Data row: bordered cell, clean alignment
                                         const isNumeric = typeof cell.v === "number";
                                         cell.s = {
-                                            font: { name: "Calibri", sz: fontSize, color: { rgb: "000000" } },
+                                            font: { name: "prosans", sz: fontSize, color: { rgb: "000000" } },
                                             alignment: {
                                                 horizontal: C === 0 ? "center" : isNumeric ? "right" : "left",
                                                 vertical: "center",
@@ -3185,16 +3197,19 @@ const BatchExportScreen: React.FC = () => {
             setExporting(true);
             setExportStatusText("Initializing PDF Document & Loading Tamil Font...");
 
-            const fontBase64 = await loadNirmalaFont();
+            const fonts = await loadNotoSansTamilFonts();
             const doc = new jsPDF("landscape", "mm", "a4");
 
-            if (fontBase64) {
-                doc.addFileToVFS("Nirmala.ttf", fontBase64);
-                doc.addFont("Nirmala.ttf", "Nirmala", "normal");
-                doc.addFont("Nirmala.ttf", "Nirmala", "bold");
-                doc.setFont("Nirmala", "normal");
+            if (fonts.regular) {
+                doc.addFileToVFS("NotoSansTamil-Regular.ttf", fonts.regular);
+                doc.addFont("NotoSansTamil-Regular.ttf", "NotoSansTamil", "normal");
             }
-            const activeFontName = fontBase64 ? "Nirmala" : "helvetica";
+            if (fonts.bold) {
+                doc.addFileToVFS("NotoSansTamil-Bold.ttf", fonts.bold);
+                doc.addFont("NotoSansTamil-Bold.ttf", "NotoSansTamil", "bold");
+            }
+            const activeFontName = fonts.regular ? "NotoSansTamil" : "helvetica";
+            doc.setFont(activeFontName, "normal");
 
             let isFirstPage = true;
 

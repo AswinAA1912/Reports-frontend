@@ -410,11 +410,13 @@ const ShetSheetReport: React.FC = () => {
             });
 
             const dataList: ShetSheetItem[] = res.data?.data || (Array.isArray(res.data) ? (res.data as any) : []);
-            setRawItems(dataList);
+            // Filter out cancelled invoices where Cancel_status is "0"
+            const activeList = dataList.filter((it) => String(it?.Cancel_status ?? "").trim() !== "0");
+            setRawItems(activeList);
 
             // Extract dynamic involved staff types
             const staffTypeSet = new Set<string>();
-            dataList.forEach((it) => {
+            activeList.forEach((it) => {
                 if (Array.isArray(it.involvedStaffs)) {
                     it.involvedStaffs.forEach((st) => {
                         if (st.Involved_Emp_Type && st.Involved_Emp_Type.trim()) {

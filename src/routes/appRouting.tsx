@@ -58,6 +58,7 @@ import PurchasePaymentReport from "../reports/Purchase/PurchasePaymentReport";
 import PurchaseItemPaymentReport from "../reports/Purchase/PurchaseItemPaymentReport";
 import ShetSheetReport from "../reports/Sales/ShetSheetReport";
 import StockDifferenceReport from "../reports/Stock/StockDifferenceReport";
+import TripwiseReport from "../reports/Logistics/TripwiseReport";
 
 interface AppRoutingProps {
   setActiveCategory: (category: string) => void;
@@ -793,6 +794,17 @@ const AppRouting: React.FC<AppRoutingProps> = ({
             <RequireAuth>
               <AppLayout fullWidth>
                 <StockDifferenceReport />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/tripDetails"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <TripwiseReport />
               </AppLayout>
             </RequireAuth>
           }

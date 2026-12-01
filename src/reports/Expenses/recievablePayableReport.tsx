@@ -97,6 +97,151 @@ const INITIAL_DEFAULT_SCALES: AgingScale[] = [
     { id: "s1", from: 0, to: "" },
 ];
 
+/**
+ * Maps view mode ("Abstract" / "Recievable" vs "Expanded" / "Payable") to DR/CR flag.
+ * Shared with BatchExportScreen.tsx so parent rules stay synchronized.
+ */
+export const getTargetCrDrForMode = (modeOrToggle: string): "DR" | "CR" => {
+    const normalized = String(modeOrToggle || "").trim().toLowerCase();
+    const isReceivable =
+        normalized === "abstract" ||
+        normalized.includes("recievable") ||
+        normalized.includes("receivable");
+    return isReceivable ? "DR" : "CR";
+};
+
+/**
+ * Shared processor: filters by CR_DR, consolidates by Account_name with max pending days,
+ * sums Bal_Amount, and assigns aging scale intervals.
+ */
+export const buildProcessedOutstandingRows = (
+    rawRows: OutstandingManagementItem[],
+    targetCrDr: "DR" | "CR",
+    toDate: string,
+    scales: AgingScale[]
+): ProcessedOutstandingRow[] => {
+    const filtered = rawRows.filter((r) => String(r.CR_DR || "").toUpperCase() === targetCrDr);
+
+    const accountMap = new Map<string, {
+        baseItem: OutstandingManagementItem;
+        maxDays: number;
+        totalAmount: number;
+        invoiceCount: number;
+    }>();
+
+    filtered.forEach((r) => {
+        const days = calculateDays(r.invoice_date, toDate);
+        const accName = r.Account_name || "Unknown";
+
+        if (!accountMap.has(accName)) {
+            accountMap.set(accName, {
+                baseItem: r,
+                maxDays: days,
+                totalAmount: Number(r.Bal_Amount) || 0,
+                invoiceCount: 1,
+            });
+        } else {
+            const existing = accountMap.get(accName)!;
+            existing.totalAmount += Number(r.Bal_Amount) || 0;
+            existing.invoiceCount += 1;
+            if (days > existing.maxDays) {
+                existing.maxDays = days;
+                existing.baseItem = r;
+            }
+        }
+    });
+
+    const list: ProcessedOutstandingRow[] = [];
+    let idx = 0;
+    accountMap.forEach((val) => {
+        idx++;
+        const { baseItem, maxDays, totalAmount, invoiceCount } = val;
+        const scaleLabel = getScaleLabelForDays(maxDays, scales);
+        list.push({
+            id: `${baseItem.Acc_Id || ""}-${maxDays}-${idx}`,
+            Acc_Id: baseItem.Acc_Id,
+            Account_name: baseItem.Account_name || "Unknown",
+            invoice_date: baseItem.invoice_date,
+            invoice_no: baseItem.invoice_no,
+            Bal_Amount: totalAmount,
+            CR_DR: baseItem.CR_DR,
+            Group_Name: baseItem.Group_Name || "General Group",
+            days: maxDays,
+            scaleLabel,
+            invoice_count: invoiceCount,
+        });
+    });
+
+    return list;
+};
+
+export const buildOutstandingScaleGroups = (
+    rows: ProcessedOutstandingRow[],
+    scales: AgingScale[]
+): { label: string; subtotal: number; items: ProcessedOutstandingRow[] }[] => {
+    const map = new Map<string, ProcessedOutstandingRow[]>();
+    scales.forEach((sc) => {
+        const fromNum = sc.from === "" ? 0 : Number(sc.from);
+        const toNum = sc.to === "" ? Infinity : Number(sc.to);
+        const label = sc.to === "" || !isFinite(toNum) ? `Above ${fromNum} Days` : `${fromNum} to ${toNum} Days`;
+        map.set(label, []);
+    });
+
+    rows.forEach((row) => {
+        if (!map.has(row.scaleLabel)) {
+            map.set(row.scaleLabel, []);
+        }
+        map.get(row.scaleLabel)!.push(row);
+    });
+
+    const groups: { label: string; subtotal: number; items: ProcessedOutstandingRow[] }[] = [];
+    map.forEach((items, label) => {
+        const subtotal = items.reduce((sum, it) => sum + it.Bal_Amount, 0);
+        groups.push({ label, subtotal, items });
+    });
+
+    return groups;
+};
+
+export const flattenOutstandingGroups = (
+    groupedData: { label: string; subtotal: number; items: ProcessedOutstandingRow[] }[],
+    scales: AgingScale[],
+    expandedKeys?: string[]
+): any[] => {
+    const lastGroupLevel = scales.length - 1;
+    const result: any[] = [];
+
+    groupedData.forEach((group, idx) => {
+        const isLastLevel = idx === lastGroupLevel;
+        const isExpanded = expandedKeys ? expandedKeys.includes(group.label) : isLastLevel;
+
+        result.push({
+            __group: true,
+            __key: group.label,
+            __label: group.label,
+            __subtotal: group.subtotal,
+            __count: group.items.length,
+            __level: idx,
+            __isLastLevel: isLastLevel,
+        });
+
+        if (isLastLevel && isExpanded) {
+            const sortedItems = [...group.items].sort((a, b) => {
+                if (a.days !== b.days) {
+                    return a.days - b.days;
+                }
+                return (a.Account_name || "").localeCompare(b.Account_name || "");
+            });
+
+            sortedItems.forEach((item) => {
+                result.push(item);
+            });
+        }
+    });
+
+    return result;
+};
+
 /* ================= COMPONENT ================= */
 
 const OutstandingManagementReport: React.FC = () => {
@@ -158,67 +303,12 @@ const OutstandingManagementReport: React.FC = () => {
     /* ================= FILTER BY TOGGLE MODE ================= */
 
     // In standard accounting: DR represents Receivable (Sundry Debtors) and CR represents Payable (Sundry Creditors)
-    const targetCrDr = toggleMode === "Abstract" ? "DR" : "CR";
+    const targetCrDr = getTargetCrDrForMode(toggleMode);
     const amountColumnTitle = toggleMode === "Abstract" ? "Recievable Amt" : "Payable Amt";
     const reportTitle = toggleMode === "Abstract" ? "RECIEVABLE PAYABLE - Receivable" : "RECIEVABLE PAYABLE - Payable";
 
     const processedData: ProcessedOutstandingRow[] = useMemo(() => {
-        const filtered = rawRows.filter((r) => String(r.CR_DR || "").toUpperCase() === targetCrDr);
-
-        // Group by Account_name so if the same Account name has multiple pending invoices,
-        // show them as a single row with the MAXIMUM number of Pending Days, sum the Bal_Amount,
-        // and assign to the scale interval corresponding to the max pending days.
-        const accountMap = new Map<string, {
-            baseItem: OutstandingManagementItem;
-            maxDays: number;
-            totalAmount: number;
-            invoiceCount: number;
-        }>();
-
-        filtered.forEach((r) => {
-            const days = calculateDays(r.invoice_date, toDate);
-            const accName = r.Account_name || "Unknown";
-
-            if (!accountMap.has(accName)) {
-                accountMap.set(accName, {
-                    baseItem: r,
-                    maxDays: days,
-                    totalAmount: Number(r.Bal_Amount) || 0,
-                    invoiceCount: 1,
-                });
-            } else {
-                const existing = accountMap.get(accName)!;
-                existing.totalAmount += Number(r.Bal_Amount) || 0;
-                existing.invoiceCount += 1;
-                if (days > existing.maxDays) {
-                    existing.maxDays = days;
-                    existing.baseItem = r;
-                }
-            }
-        });
-
-        const list: ProcessedOutstandingRow[] = [];
-        let idx = 0;
-        accountMap.forEach((val) => {
-            idx++;
-            const { baseItem, maxDays, totalAmount, invoiceCount } = val;
-            const scaleLabel = getScaleLabelForDays(maxDays, scales);
-            list.push({
-                id: `${baseItem.Acc_Id || ""}-${maxDays}-${idx}`,
-                Acc_Id: baseItem.Acc_Id,
-                Account_name: baseItem.Account_name || "Unknown",
-                invoice_date: baseItem.invoice_date,
-                invoice_no: baseItem.invoice_no,
-                Bal_Amount: totalAmount,
-                CR_DR: baseItem.CR_DR,
-                Group_Name: baseItem.Group_Name || "General Group",
-                days: maxDays,
-                scaleLabel,
-                invoice_count: invoiceCount,
-            });
-        });
-
-        return list;
+        return buildProcessedOutstandingRows(rawRows, targetCrDr, toDate, scales);
     }, [rawRows, targetCrDr, toDate, scales]);
 
     // Unique Account Names for Header Filter
@@ -244,33 +334,7 @@ const OutstandingManagementReport: React.FC = () => {
     /* ================= GROUPING BY SCALE INTERVALS ================= */
 
     const groupedData = useMemo(() => {
-        // Build groups ordered by defined scales
-        const map = new Map<string, ProcessedOutstandingRow[]>();
-        scales.forEach((sc) => {
-            const fromNum = sc.from === "" ? 0 : Number(sc.from);
-            const toNum = sc.to === "" ? Infinity : Number(sc.to);
-            const label = sc.to === "" || !isFinite(toNum) ? `Above ${fromNum} Days` : `${fromNum} to ${toNum} Days`;
-            map.set(label, []);
-        });
-
-        filteredProcessedData.forEach((row) => {
-            if (!map.has(row.scaleLabel)) {
-                map.set(row.scaleLabel, []);
-            }
-            map.get(row.scaleLabel)!.push(row);
-        });
-
-        const groups: { label: string; subtotal: number; items: ProcessedOutstandingRow[] }[] = [];
-        map.forEach((items, label) => {
-            const subtotal = items.reduce((sum, it) => sum + it.Bal_Amount, 0);
-            groups.push({
-                label,
-                subtotal,
-                items,
-            });
-        });
-
-        return groups;
+        return buildOutstandingScaleGroups(filteredProcessedData, scales);
     }, [filteredProcessedData, scales]);
 
     // Default: only the LAST level of grouping is expanded so its Account names are listed below
@@ -298,41 +362,8 @@ const OutstandingManagementReport: React.FC = () => {
 
     // Flatten rows for display with pagination
     const flattenedRows = useMemo(() => {
-        const lastGroupLevel = scales.length - 1;
-        const result: any[] = [];
-
-        groupedData.forEach((group, idx) => {
-            const isLastLevel = idx === lastGroupLevel;
-            const isExpanded = expandedKeys.includes(group.label);
-
-            result.push({
-                __group: true,
-                __key: group.label,
-                __label: group.label,
-                __subtotal: group.subtotal,
-                __count: group.items.length,
-                __level: idx,
-                __isLastLevel: isLastLevel,
-            });
-
-            // ONLY show the Account names if this is the last level and it is expanded
-            // Sort items ascending: lower number of days to larger number of days, and then by Account name
-            if (isLastLevel && isExpanded) {
-                const sortedItems = [...group.items].sort((a, b) => {
-                    if (a.days !== b.days) {
-                        return a.days - b.days;
-                    }
-                    return (a.Account_name || "").localeCompare(b.Account_name || "");
-                });
-
-                sortedItems.forEach((item) => {
-                    result.push(item);
-                });
-            }
-        });
-
-        return result;
-    }, [groupedData, expandedKeys, scales.length]);
+        return flattenOutstandingGroups(groupedData, scales, expandedKeys);
+    }, [groupedData, expandedKeys, scales]);
 
     const paginatedRows = useMemo(() => {
         const start = (page - 1) * rowsPerPage;

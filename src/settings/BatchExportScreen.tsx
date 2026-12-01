@@ -62,7 +62,23 @@ import { SalesReportLedgerService, SalesReportItemService } from "../services/Sa
 import { onlinePaymentReportService } from "../services/expenseReport.service";
 import { mapExpenseData } from "../reports/Expenses/ExpensesReport";
 import { OutstandingManagementReportService } from "../services/outstandingManagementReport.service";
-import { AgingScale, calculateDays, getScaleLabelForDays } from "../reports/Expenses/recievablePayableReport";
+import {
+    AgingScale,
+    getTargetCrDrForMode,
+    buildProcessedOutstandingRows,
+    buildOutstandingScaleGroups,
+    flattenOutstandingGroups,
+} from "../reports/Expenses/recievablePayableReport";
+import {
+    DEFAULT_BASE_COLUMNS as SHET_SHEET_DEFAULT_COLUMNS,
+    filterActiveShetSheetItems,
+    flattenShetSheetItems,
+    groupShetSheetRowsByRemarks,
+} from "../reports/Sales/ShetSheetReport";
+import {
+    INITIAL_STOCK_DIFF_COLUMNS,
+    groupStockDifferenceByStockGroup,
+} from "../reports/Stock/StockDifferenceReport";
 import { RateMasterAdminService } from "../services/rateMasterAdmin.service";
 import { RecievablePayableReportService } from "../services/recievablePayableReport.service";
 import { cashboxService } from "../services/cashbox.service";
@@ -315,7 +331,7 @@ const CASHBOX_CREDIT_GROUPS: CashBoxGroupConfig[] = [
 
 /**
  * Checks if a string looks like an ISO date or if column key indicates date.
- * Formats as "DD-MM-YYYY" or "DD-MM-YYYY HH:mm".
+ * Formats as "DD-MM-YYYY" or "DD-MM-YYYY h:mm A" (12-hour format).
  */
 export const formatExportDate = (val: any, colKey?: string): string | null => {
     if (val === undefined || val === null || val === "") return null;
@@ -324,15 +340,15 @@ export const formatExportDate = (val: any, colKey?: string): string | null => {
     const str = String(val).trim();
     // Match ISO formats like YYYY-MM-DD, YYYY-MM-DDTHH:mm:ss, YYYY-MM-DDTHH:mm:ss.sssZ, etc.
     const isoDateRegex = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
-    const isDateCol = colKey && /(?:date|created_on|updated_on|do_date|ledger_date|payment_date|inv_date|invoice_date)/i.test(colKey);
+    const isDateCol = colKey && /(?:date|created_on|created_at|updated_on|updated_at|do_date|ledger_date|payment_date|inv_date|invoice_date)/i.test(colKey);
 
     if (isoDateRegex.test(str) || (isDateCol && dayjs(str).isValid())) {
         const d = dayjs(str);
         if (!d.isValid()) return str;
 
-        // If time is present and not 00:00:00, format with time, else date only
-        const hasTime = str.includes("T") && !str.includes("T00:00:00");
-        return hasTime ? d.format("DD-MM-YYYY HH:mm") : d.format("DD-MM-YYYY");
+        // If time is present and not 00:00:00, format in 12-hour format with AM/PM, else date only
+        const hasTime = (str.includes("T") || /\s\d{2}:\d{2}/.test(str)) && !/[T\s]00:00:00/.test(str);
+        return hasTime ? d.format("DD-MM-YYYY h:mm A") : d.format("DD-MM-YYYY");
     }
     return null;
 };
@@ -773,8 +789,8 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                     ? res
                     : (res.data && Array.isArray(res.data) ? res.data : (res as any)?.data?.data || []);
 
-                const isRecievable = mode === "Recievable" || mode === "Abstract" || mode.toLowerCase().includes("recievable") || mode.toLowerCase().includes("receivable");
-                const targetCrDr = isRecievable ? "DR" : "CR";
+                const targetCrDr = getTargetCrDrForMode(mode);
+                const isRecievable = targetCrDr === "DR";
                 const amountColumnTitle = isRecievable ? "Recievable Amt" : "Payable Amt";
                 const reportTitle = isRecievable ? "Recievable Payable - Recievable" : "Recievable Payable - Payable";
 
@@ -793,102 +809,10 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                     }
                 }
 
-                const filtered = list.filter((r) => String(r.CR_DR || "").toUpperCase() === targetCrDr);
-                // Group by Account_name to consolidate multiple invoices into a single row with the maximum pending days
-                const accountMap = new Map<string, {
-                    baseItem: any;
-                    maxDays: number;
-                    totalAmount: number;
-                    invoiceCount: number;
-                }>();
-
-                filtered.forEach((r) => {
-                    const days = calculateDays(r.invoice_date, to);
-                    const accName = r.Account_name || "Unknown";
-
-                    if (!accountMap.has(accName)) {
-                        accountMap.set(accName, {
-                            baseItem: r,
-                            maxDays: days,
-                            totalAmount: Number(r.Bal_Amount) || 0,
-                            invoiceCount: 1,
-                        });
-                    } else {
-                        const existing = accountMap.get(accName)!;
-                        existing.totalAmount += Number(r.Bal_Amount) || 0;
-                        existing.invoiceCount += 1;
-                        if (days > existing.maxDays) {
-                            existing.maxDays = days;
-                            existing.baseItem = r;
-                        }
-                    }
-                });
-
-                const processedData: any[] = [];
-                let idx = 0;
-                accountMap.forEach((val) => {
-                    idx++;
-                    const { baseItem, maxDays, totalAmount, invoiceCount } = val;
-                    const scaleLabel = getScaleLabelForDays(maxDays, scales);
-                    processedData.push({
-                        id: `${baseItem.Acc_Id || ""}-${maxDays}-${idx}`,
-                        Acc_Id: baseItem.Acc_Id,
-                        Account_name: baseItem.Account_name || "Unknown",
-                        invoice_date: baseItem.invoice_date,
-                        invoice_no: baseItem.invoice_no,
-                        Bal_Amount: totalAmount,
-                        CR_DR: baseItem.CR_DR,
-                        Group_Name: baseItem.Group_Name || "General Group",
-                        days: maxDays,
-                        scaleLabel,
-                        invoice_count: invoiceCount,
-                    });
-                });
-
+                const processedData = buildProcessedOutstandingRows(list, targetCrDr, to, scales);
                 const grandTotalAmount = processedData.reduce((acc, row) => acc + (row.Bal_Amount || 0), 0);
-                const map = new Map<string, any[]>();
-                scales.forEach((sc) => {
-                    const fromNum = sc.from === "" ? 0 : Number(sc.from);
-                    const toNum = sc.to === "" ? Infinity : Number(sc.to);
-                    const label = sc.to === "" || !isFinite(toNum) ? `Above ${fromNum} Days` : `${fromNum} to ${toNum} Days`;
-                    map.set(label, []);
-                });
-
-                processedData.forEach((row) => {
-                    if (!map.has(row.scaleLabel)) {
-                        map.set(row.scaleLabel, []);
-                    }
-                    map.get(row.scaleLabel)!.push(row);
-                });
-
-                const groupedData: { label: string; subtotal: number; items: any[] }[] = [];
-                map.forEach((items, label) => {
-                    const subtotal = items.reduce((sum, it) => sum + it.Bal_Amount, 0);
-                    groupedData.push({ label, subtotal, items });
-                });
-
-                const lastGroupLevel = scales.length - 1;
-                const flattenedRows: any[] = [];
-                groupedData.forEach((group, gIdx) => {
-                    const isLastLevel = gIdx === lastGroupLevel;
-                    flattenedRows.push({
-                        __group: true,
-                        __key: group.label,
-                        __label: group.label,
-                        __subtotal: group.subtotal,
-                        __count: group.items.length,
-                        __level: gIdx,
-                        __isLastLevel: isLastLevel,
-                    });
-
-                    if (isLastLevel) {
-                        const sortedItems = [...group.items].sort((a, b) => {
-                            if (a.days !== b.days) return a.days - b.days;
-                            return (a.Account_name || "").localeCompare(b.Account_name || "");
-                        });
-                        sortedItems.forEach((item) => flattenedRows.push(item));
-                    }
-                });
+                const groupedData = buildOutstandingScaleGroups(processedData, scales);
+                const flattenedRows = flattenOutstandingGroups(groupedData, scales);
 
                 return {
                     type: "outstandingManagement",
@@ -1190,8 +1114,8 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 ? res
                 : (res.data && Array.isArray(res.data) ? res.data : (res as any)?.data?.data || []);
 
-            const isRecievable = mode === "Recievable" || mode === "Abstract" || mode.toLowerCase().includes("recievable") || mode.toLowerCase().includes("receivable");
-            const targetCrDr = isRecievable ? "DR" : "CR";
+            const targetCrDr = getTargetCrDrForMode(mode);
+            const isRecievable = targetCrDr === "DR";
             const amountColumnTitle = isRecievable ? "Recievable Amt" : "Payable Amt";
             const reportTitle = isRecievable ? "Outstanding Management - Receivable" : "Outstanding Management - Payable";
 
@@ -1230,112 +1154,10 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 }
             }
 
-            // Filter by targetCrDr
-            const filtered = list.filter((r) => String(r.CR_DR || "").toUpperCase() === targetCrDr);
-
-            // Group by Account_name to consolidate multiple invoices into a single row with the maximum pending days
-            const accountMap = new Map<string, {
-                baseItem: any;
-                maxDays: number;
-                totalAmount: number;
-                invoiceCount: number;
-            }>();
-
-            filtered.forEach((r) => {
-                const days = calculateDays(r.invoice_date, to);
-                const accName = r.Account_name || "Unknown";
-
-                if (!accountMap.has(accName)) {
-                    accountMap.set(accName, {
-                        baseItem: r,
-                        maxDays: days,
-                        totalAmount: Number(r.Bal_Amount) || 0,
-                        invoiceCount: 1,
-                    });
-                } else {
-                    const existing = accountMap.get(accName)!;
-                    existing.totalAmount += Number(r.Bal_Amount) || 0;
-                    existing.invoiceCount += 1;
-                    if (days > existing.maxDays) {
-                        existing.maxDays = days;
-                        existing.baseItem = r;
-                    }
-                }
-            });
-
-            const processedData: any[] = [];
-            let idx = 0;
-            accountMap.forEach((val) => {
-                idx++;
-                const { baseItem, maxDays, totalAmount, invoiceCount } = val;
-                const scaleLabel = getScaleLabelForDays(maxDays, scales);
-                processedData.push({
-                    id: `${baseItem.Acc_Id || ""}-${maxDays}-${idx}`,
-                    Acc_Id: baseItem.Acc_Id,
-                    Account_name: baseItem.Account_name || "Unknown",
-                    invoice_date: baseItem.invoice_date,
-                    invoice_no: baseItem.invoice_no,
-                    Bal_Amount: totalAmount,
-                    CR_DR: baseItem.CR_DR,
-                    Group_Name: baseItem.Group_Name || "General Group",
-                    days: maxDays,
-                    scaleLabel,
-                    invoice_count: invoiceCount,
-                });
-            });
-
+            const processedData = buildProcessedOutstandingRows(list, targetCrDr, to, scales);
             const grandTotalAmount = processedData.reduce((acc, row) => acc + (row.Bal_Amount || 0), 0);
-
-            // Group by scale intervals
-            const map = new Map<string, any[]>();
-            scales.forEach((sc) => {
-                const fromNum = sc.from === "" ? 0 : Number(sc.from);
-                const toNum = sc.to === "" ? Infinity : Number(sc.to);
-                const label = sc.to === "" || !isFinite(toNum) ? `Above ${fromNum} Days` : `${fromNum} to ${toNum} Days`;
-                map.set(label, []);
-            });
-
-            processedData.forEach((row) => {
-                if (!map.has(row.scaleLabel)) {
-                    map.set(row.scaleLabel, []);
-                }
-                map.get(row.scaleLabel)!.push(row);
-            });
-
-            const groupedData: { label: string; subtotal: number; items: any[] }[] = [];
-            map.forEach((items, label) => {
-                const subtotal = items.reduce((sum, it) => sum + it.Bal_Amount, 0);
-                groupedData.push({
-                    label,
-                    subtotal,
-                    items,
-                });
-            });
-
-            // Flatten rows matching OutstandingManagementReport.tsx:
-            // Last group level shows its account names sorted ascending by days and then account name
-            const lastGroupLevel = scales.length - 1;
-            const flattenedRows: any[] = [];
-            groupedData.forEach((group, gIdx) => {
-                const isLastLevel = gIdx === lastGroupLevel;
-                flattenedRows.push({
-                    __group: true,
-                    __key: group.label,
-                    __label: group.label,
-                    __subtotal: group.subtotal,
-                    __count: group.items.length,
-                    __level: gIdx,
-                    __isLastLevel: isLastLevel,
-                });
-
-                if (isLastLevel) {
-                    const sortedItems = [...group.items].sort((a, b) => {
-                        if (a.days !== b.days) return a.days - b.days;
-                        return (a.Account_name || "").localeCompare(b.Account_name || "");
-                    });
-                    sortedItems.forEach((item) => flattenedRows.push(item));
-                }
-            });
+            const groupedData = buildOutstandingScaleGroups(processedData, scales);
+            const flattenedRows = flattenOutstandingGroups(groupedData, scales);
 
             return {
                 type: "outstandingManagement",
@@ -1523,142 +1345,20 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 status,
             });
             const rawItems: ShetSheetItem[] = res.data?.data || (Array.isArray(res.data) ? (res.data as any) : []);
+            // Dynamically apply parent ShetSheetReport active item filter (excludes Cancel_status === "0")
+            const activeItems = filterActiveShetSheetItems(rawItems);
 
-            // Fallback default columns if template not selected or empty
-            const activeCols = templateCols.length > 0 ? templateCols : [
-                { key: "Do_Date", label: "Date" },
-                { key: "retailerNameGet", label: "Party Name" },
-                { key: "Bags", label: "Bags" },
-                { key: "Godown_Name", label: "Godown" },
-                { key: "Follow_Up", label: "Follow Up" },
-                { key: "Status", label: "Status" },
-            ];
+            // Fallback default columns dynamically matching ShetSheetReport.tsx
+            const activeCols = templateCols.length > 0
+                ? templateCols
+                : SHET_SHEET_DEFAULT_COLUMNS.filter((c) => c.enabled);
 
             const isDetailedStock = activeCols.some((c: any) =>
                 ["Product_Name", "Bill_Qty", "Act_Qty", "billedRate", "itemRate", "UOM"].includes(c.key)
             );
 
-            // Pivot Flattening identical to ShetSheetReport.tsx
-            const flattened: any[] = [];
-            rawItems.forEach((item) => {
-                const remarksVal = (item.Remarks && item.Remarks.trim()) || "No remarks";
-
-                const staffMap: Record<string, string> = {};
-                if (Array.isArray(item.involvedStaffs)) {
-                    item.involvedStaffs.forEach((st) => {
-                        if (st.Involved_Emp_Type && st.Emp_Name) {
-                            const k = `staff_${st.Involved_Emp_Type.trim()}`;
-                            if (staffMap[k]) {
-                                const existingList = staffMap[k].split(", ").map((s) => s.trim());
-                                if (!existingList.includes(st.Emp_Name.trim())) {
-                                    staffMap[k] = `${staffMap[k]}, ${st.Emp_Name.trim()}`;
-                                }
-                            } else {
-                                staffMap[k] = st.Emp_Name.trim();
-                            }
-                        }
-                    });
-                }
-
-                const baseRowInfo = {
-                    RemarksGroup: remarksVal,
-                    Do_Date: item.Do_Date ? dayjs(item.Do_Date).format("DD-MM-YY") : "",
-                    retailerNameGet: item.retailerNameGet || "",
-                    Follow_Up: item.Follow_Up || "",
-                    Status: item.Status || item.Delivery_Status || "Pending",
-                    Do_Inv_No: item.Do_Inv_No || "",
-                    voucherTypeGet: item.voucherTypeGet || "",
-                    branchNameGet: item.branchNameGet || "",
-                    Total_Invoice_value: Number(item.Total_Invoice_value || 0),
-                    Created_BY_Name: item.Created_BY_Name || "",
-                    Created_on: item.Created_on ? dayjs(item.Created_on).format("DD-MM-YYYY HH:mm") : "",
-                    Narration: item.Narration || "",
-                    trip_no: item.trip_no || "",
-                    ...staffMap,
-                };
-
-                const stocks = Array.isArray(item.stockDetails) && item.stockDetails.length > 0 ? item.stockDetails : [];
-                const totalAltBags = stocks.reduce((sum, s) => sum + Number(s.Alt_Act_Qty || 0), 0);
-                const totalActBags = stocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
-                const invoiceTotalBags =
-                    item.Pending_Bags !== null && item.Pending_Bags !== undefined
-                        ? Number(item.Pending_Bags)
-                        : totalAltBags > 0
-                            ? totalAltBags
-                            : totalActBags;
-
-                const uniqueGodowns = Array.from(new Set(stocks.map((s) => (s.Godown_Name || "").trim()).filter(Boolean)));
-                const godownDisplay = uniqueGodowns.join(", ");
-
-                if (!isDetailedStock) {
-                    const uniqueProducts = Array.from(new Set(stocks.map((s) => (s.Product_Name || "").trim()).filter(Boolean)));
-                    const sumBillQty = stocks.reduce((sum, s) => sum + Number(s.Bill_Qty || 0), 0);
-                    const sumActQty = stocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
-
-                    flattened.push({
-                        ...baseRowInfo,
-                        Bags: invoiceTotalBags,
-                        Godown_Name: godownDisplay,
-                        Product_Name: uniqueProducts.join(", "),
-                        UOM: stocks[0]?.UOM || "",
-                        Bill_Qty: sumBillQty,
-                        Act_Qty: sumActQty,
-                        billedRate: Number(stocks[0]?.billedRate || 0),
-                        itemRate: Number(stocks[0]?.itemRate || 0),
-                    });
-                } else {
-                    if (stocks.length === 0) {
-                        flattened.push({
-                            ...baseRowInfo,
-                            Bags: invoiceTotalBags,
-                            Godown_Name: "",
-                            Product_Name: "",
-                            UOM: "",
-                            Bill_Qty: 0,
-                            Act_Qty: 0,
-                            billedRate: 0,
-                            itemRate: 0,
-                        });
-                    } else {
-                        const sameGodown = uniqueGodowns.length === 1 ? uniqueGodowns[0] : "";
-                        const productGroupsMap = new Map<string, typeof stocks>();
-
-                        stocks.forEach((s) => {
-                            const groupKey = sameGodown
-                                ? (s.Product_Name || "").trim()
-                                : `${(s.Godown_Name || "").trim()}___${(s.Product_Name || "").trim()}`;
-
-                            if (!productGroupsMap.has(groupKey)) {
-                                productGroupsMap.set(groupKey, []);
-                            }
-                            productGroupsMap.get(groupKey)!.push(s);
-                        });
-
-                        productGroupsMap.forEach((pStocks) => {
-                            const firstStock = pStocks[0];
-                            const pName = firstStock.Product_Name || "";
-                            const gName = sameGodown || firstStock.Godown_Name || "";
-
-                            const sumAltQty = pStocks.reduce((sum, s) => sum + Number(s.Alt_Act_Qty || 0), 0);
-                            const sumActQty = pStocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
-                            const sumBillQty = pStocks.reduce((sum, s) => sum + Number(s.Bill_Qty || 0), 0);
-                            const bagsCount = sumAltQty > 0 ? sumAltQty : sumActQty;
-
-                            flattened.push({
-                                ...baseRowInfo,
-                                Bags: bagsCount,
-                                Godown_Name: gName,
-                                Product_Name: pName,
-                                UOM: firstStock.UOM || "",
-                                Bill_Qty: sumBillQty,
-                                Act_Qty: sumActQty,
-                                billedRate: Number(firstStock.billedRate || 0),
-                                itemRate: Number(firstStock.itemRate || 0),
-                            });
-                        });
-                    }
-                }
-            });
+            // Pivot Flattening dynamically shared from ShetSheetReport.tsx
+            const flattened = flattenShetSheetItems(activeItems, isDetailedStock);
 
             // Apply saved header column filters if present
             let filteredShetRows = flattened;
@@ -1685,19 +1385,8 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 });
             }
 
-            // Group by Remarks
-            const groupsMap = new Map<string, any[]>();
-            filteredShetRows.forEach((row) => {
-                const grp = row.RemarksGroup;
-                if (!groupsMap.has(grp)) groupsMap.set(grp, []);
-                groupsMap.get(grp)!.push(row);
-            });
-
-            const groupedData = Array.from(groupsMap.entries()).map(([groupName, items]) => ({
-                groupName,
-                items,
-                totalBags: items.reduce((sum, r) => sum + (Number(r.Bags) || 0), 0),
-            }));
+            // Group by Remarks dynamically shared from ShetSheetReport.tsx
+            const groupedData = groupShetSheetRowsByRemarks(filteredShetRows);
 
             return {
                 type: "shetSheet",
@@ -1769,20 +1458,9 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
             });
             const rawItems: StockDifferenceItem[] = res.data?.data || (Array.isArray(res.data) ? (res.data as any) : []);
 
-            // Default frontend columns matching StockDifferenceReport.tsx exactly:
-            const defaultFrontendCols = [
-                { key: "Godown_Name", label: "Godown" },
-                { key: "Stock_Date", label: "Date" },
-                { key: "Grade_Item_Group", label: "Grade Item Group" },
-                { key: "Item_Name", label: "Item Name" },
-                { key: "System_Qty", label: "System Stock" },
-                { key: "Actual_Qty", label: "Manual Stock" },
-                { key: "Difference_Qty", label: "Difference" },
-                { key: "Remarks", label: "Remarks" },
-                { key: "Created_At", label: "Created Date-Time" },
-            ];
-
-            const activeCols = templateCols.length > 0 ? templateCols : defaultFrontendCols;
+            const activeCols = templateCols.length > 0
+                ? templateCols
+                : INITIAL_STOCK_DIFF_COLUMNS.filter((c) => c.enabled);
 
             let filteredItems = rawItems;
             if (savedColFilters) {
@@ -1808,20 +1486,8 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 });
             }
 
-            // Group by Stock_Group exactly like the parent StockDifferenceReport.tsx screen
-            const groupMap = new Map<string, StockDifferenceItem[]>();
-            filteredItems.forEach((item) => {
-                const grpName = String(item.Stock_Group || "Others").trim();
-                if (!groupMap.has(grpName)) {
-                    groupMap.set(grpName, []);
-                }
-                groupMap.get(grpName)!.push(item);
-            });
-
-            const groupedData: Array<{ groupName: string; rows: StockDifferenceItem[] }> = [];
-            groupMap.forEach((items, groupName) => {
-                groupedData.push({ groupName, rows: items });
-            });
+            // Group by Stock_Group dynamically shared from StockDifferenceReport.tsx
+            const groupedData = groupStockDifferenceByStockGroup(filteredItems);
 
             return {
                 type: "stockDifference",

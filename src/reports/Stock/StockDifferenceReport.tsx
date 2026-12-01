@@ -57,7 +57,7 @@ type ColumnConfig = {
 
 const NUMERIC_KEYS = ["System_Qty", "Actual_Qty", "Difference_Qty"];
 
-const INITIAL_COLUMNS: ColumnConfig[] = [
+export const INITIAL_STOCK_DIFF_COLUMNS: ColumnConfig[] = [
     { key: "Godown_Name", label: "Godown", enabled: true, order: 0, align: "left", width: "9%" },
     { key: "Stock_Date", label: "Date", enabled: true, order: 1, align: "center", width: "8%" },
     { key: "Grade_Item_Group", label: "Grade Item Group", enabled: true, order: 2, align: "left", width: "10%" },
@@ -68,6 +68,24 @@ const INITIAL_COLUMNS: ColumnConfig[] = [
     { key: "Remarks", label: "Remarks", enabled: true, order: 7, align: "left", width: "10%" },
     { key: "Created_At", label: "Created Date-Time", enabled: true, order: 8, align: "center", width: "17%" },
 ];
+const INITIAL_COLUMNS = INITIAL_STOCK_DIFF_COLUMNS;
+
+export function groupStockDifferenceByStockGroup(items: StockDifferenceItem[]) {
+    const groupMap = new Map<string, StockDifferenceItem[]>();
+    items.forEach((item) => {
+        const grpName = String(item.Stock_Group || "Others").trim();
+        if (!groupMap.has(grpName)) {
+            groupMap.set(grpName, []);
+        }
+        groupMap.get(grpName)!.push(item);
+    });
+
+    const groupedData: Array<{ groupName: string; rows: StockDifferenceItem[] }> = [];
+    groupMap.forEach((rows, groupName) => {
+        groupedData.push({ groupName, rows });
+    });
+    return groupedData;
+}
 
 const formatOneDecimal = (val: number | null | undefined): string => {
     if (val === null || val === undefined || isNaN(Number(val))) return "0.0";

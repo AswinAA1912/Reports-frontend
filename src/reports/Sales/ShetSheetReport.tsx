@@ -100,7 +100,7 @@ export interface FlattenedShetSheetRow {
     [staffTypeKey: string]: any;
 }
 
-const DEFAULT_BASE_COLUMNS: ColumnConfig[] = [
+export const DEFAULT_BASE_COLUMNS: ColumnConfig[] = [
     { key: "Do_Date", label: "Date", enabled: true, isNumeric: false, order: 0 },
     { key: "retailerNameGet", label: "Party Name", enabled: true, isNumeric: false, order: 1 },
     { key: "Bags", label: "Bags", enabled: true, isNumeric: true, order: 2 },
@@ -121,6 +121,177 @@ const DEFAULT_BASE_COLUMNS: ColumnConfig[] = [
     { key: "trip_no", label: "Trip No", enabled: false, isNumeric: false, order: 17 },
     { key: "Narration", label: "Narration", enabled: false, isNumeric: false, order: 18 },
 ];
+
+/**
+ * Shared filter for active Shet Sheet items (excludes cancelled invoices where Cancel_status === "0").
+ * Used by both ShetSheetReport.tsx and BatchExportScreen.tsx so parent changes dynamically propagate.
+ */
+export function filterActiveShetSheetItems(items: ShetSheetItem[]): ShetSheetItem[] {
+    return items.filter((it) => String(it?.Cancel_status ?? "").trim() !== "0");
+}
+
+/**
+ * Shared pivot flattening transform for Shet Sheet items.
+ */
+export function flattenShetSheetItems(
+    rawItems: ShetSheetItem[],
+    isDetailedStockEnabled: boolean
+): FlattenedShetSheetRow[] {
+    const list: FlattenedShetSheetRow[] = [];
+
+    rawItems.forEach((item) => {
+        const remarksVal = (item.Remarks && item.Remarks.trim()) || "No remarks";
+
+        // Common staff involved mapping
+        const staffMap: Record<string, string> = {};
+        if (Array.isArray(item.involvedStaffs)) {
+            item.involvedStaffs.forEach((st) => {
+                if (st.Involved_Emp_Type && st.Emp_Name) {
+                    const k = `staff_${st.Involved_Emp_Type.trim()}`;
+                    if (staffMap[k]) {
+                        const existingList = staffMap[k].split(", ").map((s) => s.trim());
+                        if (!existingList.includes(st.Emp_Name.trim())) {
+                            staffMap[k] = `${staffMap[k]}, ${st.Emp_Name.trim()}`;
+                        }
+                    } else {
+                        staffMap[k] = st.Emp_Name.trim();
+                    }
+                }
+            });
+        }
+
+        const baseRowInfo = {
+            _raw: item,
+            RemarksGroup: remarksVal,
+            Do_Date: item.Do_Date ? dayjs(item.Do_Date).format("DD-MM-YY") : "",
+            retailerNameGet: item.retailerNameGet || "",
+            Follow_Up: item.Follow_Up || "",
+            Status: item.Status || item.Delivery_Status || "Pending",
+            Do_Inv_No: item.Do_Inv_No || "",
+            voucherTypeGet: item.voucherTypeGet || "",
+            branchNameGet: item.branchNameGet || "",
+            Total_Invoice_value: Number(item.Total_Invoice_value || 0),
+            Created_BY_Name: item.Created_BY_Name || "",
+            Created_on: item.Created_on ? dayjs(item.Created_on).format("DD-MM-YYYY HH:mm") : "",
+            Narration: item.Narration || "",
+            trip_no: item.trip_no || "",
+            ...staffMap,
+        };
+
+        const stocks = Array.isArray(item.stockDetails) && item.stockDetails.length > 0 ? item.stockDetails : [];
+
+        // Calculate total bags for this invoice/DO
+        const totalAltBags = stocks.reduce((sum, s) => sum + Number(s.Alt_Act_Qty || 0), 0);
+        const totalActBags = stocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
+        const invoiceTotalBags =
+            item.Pending_Bags !== null && item.Pending_Bags !== undefined
+                ? Number(item.Pending_Bags)
+                : totalAltBags > 0
+                    ? totalAltBags
+                    : totalActBags;
+
+        // Unique clean Godown Name(s) without duplicates
+        const uniqueGodowns = Array.from(new Set(stocks.map((s) => (s.Godown_Name || "").trim()).filter(Boolean)));
+        const godownDisplay = uniqueGodowns.join(", ");
+
+        // CASE 1: Product_Name is NOT enabled (standard summary/pivot view)
+        // Show ONE row per invoice with total bags and de-duplicated godown
+        if (!isDetailedStockEnabled) {
+            const uniqueProducts = Array.from(new Set(stocks.map((s) => (s.Product_Name || "").trim()).filter(Boolean)));
+            const sumBillQty = stocks.reduce((sum, s) => sum + Number(s.Bill_Qty || 0), 0);
+            const sumActQty = stocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
+
+            list.push({
+                ...baseRowInfo,
+                Bags: invoiceTotalBags,
+                Godown_Name: godownDisplay,
+                Product_Name: uniqueProducts.join(", "),
+                UOM: stocks[0]?.UOM || "",
+                Bill_Qty: sumBillQty,
+                Act_Qty: sumActQty,
+                billedRate: Number(stocks[0]?.billedRate || 0),
+                itemRate: Number(stocks[0]?.itemRate || 0),
+            });
+        } else {
+            // CASE 2: Product Name or detailed stock column is enabled
+            // Separate out by differing products like a pivot
+            if (stocks.length === 0) {
+                list.push({
+                    ...baseRowInfo,
+                    Bags: invoiceTotalBags,
+                    Godown_Name: "",
+                    Product_Name: "",
+                    UOM: "",
+                    Bill_Qty: 0,
+                    Act_Qty: 0,
+                    billedRate: 0,
+                    itemRate: 0,
+                });
+            } else {
+                const sameGodown = uniqueGodowns.length === 1 ? uniqueGodowns[0] : "";
+                const productGroupsMap = new Map<string, typeof stocks>();
+
+                stocks.forEach((s) => {
+                    const groupKey = sameGodown
+                        ? (s.Product_Name || "").trim()
+                        : `${(s.Godown_Name || "").trim()}___${(s.Product_Name || "").trim()}`;
+
+                    if (!productGroupsMap.has(groupKey)) {
+                        productGroupsMap.set(groupKey, []);
+                    }
+                    productGroupsMap.get(groupKey)!.push(s);
+                });
+
+                productGroupsMap.forEach((pStocks) => {
+                    const firstStock = pStocks[0];
+                    const pName = firstStock.Product_Name || "";
+                    const gName = sameGodown || firstStock.Godown_Name || "";
+
+                    const sumAltQty = pStocks.reduce((sum, s) => sum + Number(s.Alt_Act_Qty || 0), 0);
+                    const sumActQty = pStocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
+                    const sumBillQty = pStocks.reduce((sum, s) => sum + Number(s.Bill_Qty || 0), 0);
+
+                    const bagsCount = sumAltQty > 0 ? sumAltQty : sumActQty;
+
+                    list.push({
+                        ...baseRowInfo,
+                        Bags: bagsCount,
+                        Godown_Name: gName,
+                        Product_Name: pName,
+                        UOM: firstStock.UOM || "",
+                        Bill_Qty: sumBillQty,
+                        Act_Qty: sumActQty,
+                        billedRate: Number(firstStock.billedRate || 0),
+                        itemRate: Number(firstStock.itemRate || 0),
+                    });
+                });
+            }
+        }
+    });
+
+    return list;
+}
+
+/**
+ * Shared Remarks grouping helper for Shet Sheet rows.
+ */
+export function groupShetSheetRowsByRemarks(rows: FlattenedShetSheetRow[]) {
+    const groupsMap = new Map<string, FlattenedShetSheetRow[]>();
+
+    rows.forEach((row) => {
+        const grp = row.RemarksGroup;
+        if (!groupsMap.has(grp)) {
+            groupsMap.set(grp, []);
+        }
+        groupsMap.get(grp)!.push(row);
+    });
+
+    return Array.from(groupsMap.entries()).map(([groupName, items]) => ({
+        groupName,
+        items,
+        totalBags: items.reduce((sum, r) => sum + (Number(r.Bags) || 0), 0),
+    }));
+}
 
 /* ================= DND SORTABLE ROW ================= */
 
@@ -230,139 +401,7 @@ const ShetSheetReport: React.FC = () => {
     }, [columns]);
 
     const flattenedRows = useMemo(() => {
-        const list: FlattenedShetSheetRow[] = [];
-
-        rawItems.forEach((item) => {
-            const remarksVal = (item.Remarks && item.Remarks.trim()) || "No remarks";
-
-            // Common staff involved mapping
-            const staffMap: Record<string, string> = {};
-            if (Array.isArray(item.involvedStaffs)) {
-                item.involvedStaffs.forEach((st) => {
-                    if (st.Involved_Emp_Type && st.Emp_Name) {
-                        const k = `staff_${st.Involved_Emp_Type.trim()}`;
-                        if (staffMap[k]) {
-                            const existingList = staffMap[k].split(", ").map((s) => s.trim());
-                            if (!existingList.includes(st.Emp_Name.trim())) {
-                                staffMap[k] = `${staffMap[k]}, ${st.Emp_Name.trim()}`;
-                            }
-                        } else {
-                            staffMap[k] = st.Emp_Name.trim();
-                        }
-                    }
-                });
-            }
-
-            const baseRowInfo = {
-                _raw: item,
-                RemarksGroup: remarksVal,
-                Do_Date: item.Do_Date ? dayjs(item.Do_Date).format("DD-MM-YY") : "",
-                retailerNameGet: item.retailerNameGet || "",
-                Follow_Up: item.Follow_Up || "",
-                Status: item.Status || item.Delivery_Status || "Pending",
-                Do_Inv_No: item.Do_Inv_No || "",
-                voucherTypeGet: item.voucherTypeGet || "",
-                branchNameGet: item.branchNameGet || "",
-                Total_Invoice_value: Number(item.Total_Invoice_value || 0),
-                Created_BY_Name: item.Created_BY_Name || "",
-                Created_on: item.Created_on ? dayjs(item.Created_on).format("DD-MM-YYYY HH:mm") : "",
-                Narration: item.Narration || "",
-                trip_no: item.trip_no || "",
-                ...staffMap,
-            };
-
-            const stocks = Array.isArray(item.stockDetails) && item.stockDetails.length > 0 ? item.stockDetails : [];
-
-            // Calculate total bags for this invoice/DO
-            const totalAltBags = stocks.reduce((sum, s) => sum + Number(s.Alt_Act_Qty || 0), 0);
-            const totalActBags = stocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
-            const invoiceTotalBags =
-                item.Pending_Bags !== null && item.Pending_Bags !== undefined
-                    ? Number(item.Pending_Bags)
-                    : totalAltBags > 0
-                        ? totalAltBags
-                        : totalActBags;
-
-            // Unique clean Godown Name(s) without duplicates
-            const uniqueGodowns = Array.from(new Set(stocks.map((s) => (s.Godown_Name || "").trim()).filter(Boolean)));
-            const godownDisplay = uniqueGodowns.join(", ");
-
-            // CASE 1: Product_Name is NOT enabled (standard summary/pivot view)
-            // Show ONE row per invoice with total bags and de-duplicated godown
-            if (!isDetailedStockEnabled) {
-                const uniqueProducts = Array.from(new Set(stocks.map((s) => (s.Product_Name || "").trim()).filter(Boolean)));
-                const sumBillQty = stocks.reduce((sum, s) => sum + Number(s.Bill_Qty || 0), 0);
-                const sumActQty = stocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
-
-                list.push({
-                    ...baseRowInfo,
-                    Bags: invoiceTotalBags,
-                    Godown_Name: godownDisplay,
-                    Product_Name: uniqueProducts.join(", "),
-                    UOM: stocks[0]?.UOM || "",
-                    Bill_Qty: sumBillQty,
-                    Act_Qty: sumActQty,
-                    billedRate: Number(stocks[0]?.billedRate || 0),
-                    itemRate: Number(stocks[0]?.itemRate || 0),
-                });
-            } else {
-                // CASE 2: Product Name or detailed stock column is enabled
-                // Separate out by differing products like a pivot
-                if (stocks.length === 0) {
-                    list.push({
-                        ...baseRowInfo,
-                        Bags: invoiceTotalBags,
-                        Godown_Name: "",
-                        Product_Name: "",
-                        UOM: "",
-                        Bill_Qty: 0,
-                        Act_Qty: 0,
-                        billedRate: 0,
-                        itemRate: 0,
-                    });
-                } else {
-                    const sameGodown = uniqueGodowns.length === 1 ? uniqueGodowns[0] : "";
-                    const productGroupsMap = new Map<string, typeof stocks>();
-
-                    stocks.forEach((s) => {
-                        const groupKey = sameGodown
-                            ? (s.Product_Name || "").trim()
-                            : `${(s.Godown_Name || "").trim()}___${(s.Product_Name || "").trim()}`;
-
-                        if (!productGroupsMap.has(groupKey)) {
-                            productGroupsMap.set(groupKey, []);
-                        }
-                        productGroupsMap.get(groupKey)!.push(s);
-                    });
-
-                    productGroupsMap.forEach((pStocks) => {
-                        const firstStock = pStocks[0];
-                        const pName = firstStock.Product_Name || "";
-                        const gName = sameGodown || firstStock.Godown_Name || "";
-
-                        const sumAltQty = pStocks.reduce((sum, s) => sum + Number(s.Alt_Act_Qty || 0), 0);
-                        const sumActQty = pStocks.reduce((sum, s) => sum + Number(s.Act_Qty || 0), 0);
-                        const sumBillQty = pStocks.reduce((sum, s) => sum + Number(s.Bill_Qty || 0), 0);
-
-                        const bagsCount = sumAltQty > 0 ? sumAltQty : sumActQty;
-
-                        list.push({
-                            ...baseRowInfo,
-                            Bags: bagsCount,
-                            Godown_Name: gName,
-                            Product_Name: pName,
-                            UOM: firstStock.UOM || "",
-                            Bill_Qty: sumBillQty,
-                            Act_Qty: sumActQty,
-                            billedRate: Number(firstStock.billedRate || 0),
-                            itemRate: Number(firstStock.itemRate || 0),
-                        });
-                    });
-                }
-            }
-        });
-
-        return list;
+        return flattenShetSheetItems(rawItems, isDetailedStockEnabled);
     }, [rawItems, isDetailedStockEnabled]);
 
     // Numerical Filter hook
@@ -410,8 +449,7 @@ const ShetSheetReport: React.FC = () => {
             });
 
             const dataList: ShetSheetItem[] = res.data?.data || (Array.isArray(res.data) ? (res.data as any) : []);
-            // Filter out cancelled invoices where Cancel_status is "0"
-            const activeList = dataList.filter((it) => String(it?.Cancel_status ?? "").trim() !== "0");
+            const activeList = filterActiveShetSheetItems(dataList);
             setRawItems(activeList);
 
             // Extract dynamic involved staff types
@@ -709,21 +747,7 @@ const ShetSheetReport: React.FC = () => {
 
     // Grouping by Remarks
     const groupedData = useMemo(() => {
-        const groupsMap = new Map<string, FlattenedShetSheetRow[]>();
-
-        filteredRows.forEach((row) => {
-            const grp = row.RemarksGroup;
-            if (!groupsMap.has(grp)) {
-                groupsMap.set(grp, []);
-            }
-            groupsMap.get(grp)!.push(row);
-        });
-
-        return Array.from(groupsMap.entries()).map(([groupName, items]) => ({
-            groupName,
-            items,
-            totalBags: items.reduce((sum, r) => sum + (Number(r.Bags) || 0), 0),
-        }));
+        return groupShetSheetRowsByRemarks(filteredRows);
     }, [filteredRows]);
 
     // Enabled columns sorted by order

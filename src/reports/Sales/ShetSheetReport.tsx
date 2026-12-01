@@ -44,7 +44,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+import { preparePdfForTamil, autoTableWithTamil } from "../../utils/tamilPdfHelper";
 import * as XLSX from "xlsx-js-style";
 import { toast } from "react-toastify";
 
@@ -896,13 +896,14 @@ const ShetSheetReport: React.FC = () => {
         toast.success("Excel exported successfully! 📊");
     };
 
-    const handleExportPDF = () => {
+    const handleExportPDF = async () => {
         if (!groupedData.length) {
             toast.warning("No data to export");
             return;
         }
 
         const doc = new jsPDF("l", "mm", "a4");
+        const activeFont = await preparePdfForTamil(doc);
         doc.setFontSize(14);
         doc.setTextColor(30, 58, 138);
         doc.text("Shet Sheet Pending Report", 14, 12);
@@ -939,12 +940,13 @@ const ShetSheetReport: React.FC = () => {
             });
         });
 
-        autoTable(doc, {
+        autoTableWithTamil(doc, {
             startY: 18,
             head: tableHeaders,
             body: tableBody,
-            styles: { fontSize: 8, cellPadding: 2 },
+            styles: { font: activeFont, fontSize: 8.5, cellPadding: 2 },
             headStyles: {
+                font: activeFont,
                 fillColor: [30, 58, 138],
                 textColor: [255, 255, 255],
                 fontStyle: "bold",

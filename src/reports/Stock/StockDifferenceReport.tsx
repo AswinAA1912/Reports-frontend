@@ -33,7 +33,7 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+import { preparePdfForTamil, autoTableWithTamil, drawTextWithTamil } from "../../utils/tamilPdfHelper";
 import { toast } from "react-toastify";
 import { SettingsService } from "../../services/reportSettings.services";
 
@@ -602,8 +602,9 @@ const StockDifferenceReport: React.FC = () => {
         toast.success("Excel Exported ✅");
     };
 
-    const handleExportPDF = () => {
+    const handleExportPDF = async () => {
         const doc = new jsPDF("l", "pt", "a4");
+        const activeFont = await preparePdfForTamil(doc);
         const headers = ["S.No", "Stock Group", ...enabledColumns.map((c) => c.label)];
         let serial = 1;
 
@@ -640,24 +641,28 @@ const StockDifferenceReport: React.FC = () => {
 
         const godownName = selectedGodown ? ` | Godown: ${selectedGodown.Godown_Name}` : "";
         doc.setFontSize(12);
-        doc.text(
+        drawTextWithTamil(
+            doc,
             `Stock Difference Report (${formatDateOnly(fromDate)} to ${formatDateOnly(toDate)}${godownName})`,
             40,
-            25
+            25,
+            { fontSizePt: 12, fontStyle: "bold", color: [0, 0, 0] }
         );
 
-        autoTable(doc, {
+        autoTableWithTamil(doc, {
             head: [headers],
             body: body,
             startY: 35,
             theme: "grid",
             styles: {
-                fontSize: 8,
+                font: activeFont,
+                fontSize: 8.5,
                 cellPadding: 4,
                 lineColor: [203, 213, 225],
                 lineWidth: 0.5,
             },
             headStyles: {
+                font: activeFont,
                 fillColor: [30, 58, 138],
                 textColor: [255, 255, 255],
                 fontStyle: "bold",

@@ -24,7 +24,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import AddCircleOutlineIcon from "@mui/icons-material/AddCircleOutline";
 import dayjs from "dayjs";
 import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+import { preparePdfForTamil, autoTableWithTamil } from "../../utils/tamilPdfHelper";
 import * as XLSX from "xlsx-js-style";
 import { toast } from "react-toastify";
 
@@ -576,13 +576,14 @@ const OutstandingManagementReport: React.FC = () => {
         toast.success("Excel exported successfully! 📊");
     };
 
-    const handleExportPDF = () => {
+    const handleExportPDF = async () => {
         if (!processedData.length) {
             toast.warning("No data to export");
             return;
         }
 
         const doc = new jsPDF("p", "mm", "a4");
+        const activeFont = await preparePdfForTamil(doc);
         doc.setFontSize(12);
         doc.setTextColor(30, 58, 138);
         doc.text(`${reportTitle} - As of ${dayjs(toDate).format("DD/MM/YYYY")}`, 14, 12);
@@ -605,12 +606,12 @@ const OutstandingManagementReport: React.FC = () => {
             }
         });
 
-        autoTable(doc, {
+        autoTableWithTamil(doc, {
             startY: 18,
             head: [["Account Name", "Days", amountColumnTitle]],
             body: tableBody,
-            styles: { fontSize: 8.5, cellPadding: 2 },
-            headStyles: { fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: "bold" },
+            styles: { font: activeFont, fontSize: 8.5, cellPadding: 2 },
+            headStyles: { font: activeFont, fillColor: [30, 58, 138], textColor: [255, 255, 255], fontStyle: "bold" },
             didParseCell: (data) => {
                 if (data.row.index === 0) {
                     data.cell.styles.fillColor = [239, 246, 255];

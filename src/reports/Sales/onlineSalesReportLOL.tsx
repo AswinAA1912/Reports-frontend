@@ -60,7 +60,7 @@ import { SettingsService } from "../../services/reportSettings.services";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import CommonPagination from "../../Components/CommonPagination";
 import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+import { preparePdfForTamil, autoTableWithTamil } from "../../utils/tamilPdfHelper";
 import * as XLSX from "xlsx";
 import { toast } from "react-toastify";
 import {
@@ -1292,12 +1292,13 @@ const OnlineSalesReportLOL: React.FC = () => {
         );
     };
 
-    const handleExportPDF = (format: ExportFormat = "default") => {
+    const handleExportPDF = async (format: ExportFormat = "default") => {
 
         const exportRows = buildExportRows(format);
 
         const doc =
             new jsPDF("l", "mm", "a4");
+        const activeFont = await preparePdfForTamil(doc);
 
         doc.setFontSize(12);
 
@@ -1310,7 +1311,7 @@ const OnlineSalesReportLOL: React.FC = () => {
             10
         );
 
-        autoTable(doc, {
+        autoTableWithTamil(doc, {
             startY: 15,
 
             head: [
@@ -1326,10 +1327,12 @@ const OnlineSalesReportLOL: React.FC = () => {
             ),
 
             styles: {
-                fontSize: 7
+                font: activeFont,
+                fontSize: 8
             },
 
             headStyles: {
+                font: activeFont,
                 fillColor: [30, 58, 138]
             },
 

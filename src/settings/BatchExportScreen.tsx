@@ -53,7 +53,7 @@ import { CSS } from "@dnd-kit/utilities";
 import dayjs from "dayjs";
 import { toast } from "react-toastify";
 import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+import { preparePdfForTamil, autoTableWithTamil } from "../utils/tamilPdfHelper";
 import * as XLSX from "xlsx-js-style";
 import Header from "../Layout/Header";
 import { MenuService } from "../services/menus.service";
@@ -312,45 +312,6 @@ const CASHBOX_CREDIT_GROUPS: CashBoxGroupConfig[] = [
 ];
 
 /* ================= GLOBAL EXPORT FORMATTING HELPERS ================= */
-
-let cachedNotoRegularBase64: string | null = null;
-let cachedNotoBoldBase64: string | null = null;
-
-async function fetchFontAsBase64(url: string): Promise<string | null> {
-    try {
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        const buffer = await res.arrayBuffer();
-        let binary = "";
-        const bytes = new Uint8Array(buffer);
-        const len = bytes.byteLength;
-        const chunkSize = 8192;
-        for (let i = 0; i < len; i += chunkSize) {
-            binary += String.fromCharCode.apply(null, Array.from(bytes.subarray(i, i + chunkSize)));
-        }
-        return btoa(binary);
-    } catch (e) {
-        console.warn(`Failed to fetch font ${url}:`, e);
-        return null;
-    }
-}
-
-/**
- * Loads Noto Sans Tamil TrueType fonts (Regular & Bold)
- * and returns them as base64 strings for jsPDF embedding.
- */
-async function loadNotoSansTamilFonts(): Promise<{ regular: string | null; bold: string | null }> {
-    if (!cachedNotoRegularBase64) {
-        cachedNotoRegularBase64 = await fetchFontAsBase64("/NotoSansTamil-Regular.ttf") || await fetchFontAsBase64("/prosans.ttf");
-    }
-    if (!cachedNotoBoldBase64) {
-        cachedNotoBoldBase64 = await fetchFontAsBase64("/NotoSansTamil-Bold.ttf") || cachedNotoRegularBase64;
-    }
-    return {
-        regular: cachedNotoRegularBase64,
-        bold: cachedNotoBoldBase64,
-    };
-}
 
 /**
  * Checks if a string looks like an ISO date or if column key indicates date.
@@ -813,7 +774,7 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                     : (res.data && Array.isArray(res.data) ? res.data : (res as any)?.data?.data || []);
 
                 const isRecievable = mode === "Recievable" || mode === "Abstract" || mode.toLowerCase().includes("recievable") || mode.toLowerCase().includes("receivable");
-                const targetCrDr = isRecievable ? "CR" : "DR";
+                const targetCrDr = isRecievable ? "DR" : "CR";
                 const amountColumnTitle = isRecievable ? "Recievable Amt" : "Payable Amt";
                 const reportTitle = isRecievable ? "Recievable Payable - Recievable" : "Recievable Payable - Payable";
 
@@ -1230,7 +1191,7 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 : (res.data && Array.isArray(res.data) ? res.data : (res as any)?.data?.data || []);
 
             const isRecievable = mode === "Recievable" || mode === "Abstract" || mode.toLowerCase().includes("recievable") || mode.toLowerCase().includes("receivable");
-            const targetCrDr = isRecievable ? "CR" : "DR";
+            const targetCrDr = isRecievable ? "DR" : "CR";
             const amountColumnTitle = isRecievable ? "Recievable Amt" : "Payable Amt";
             const reportTitle = isRecievable ? "Outstanding Management - Receivable" : "Outstanding Management - Payable";
 
@@ -3197,19 +3158,8 @@ const BatchExportScreen: React.FC = () => {
             setExporting(true);
             setExportStatusText("Initializing PDF Document & Loading Tamil Font...");
 
-            const fonts = await loadNotoSansTamilFonts();
             const doc = new jsPDF("landscape", "mm", "a4");
-
-            if (fonts.regular) {
-                doc.addFileToVFS("NotoSansTamil-Regular.ttf", fonts.regular);
-                doc.addFont("NotoSansTamil-Regular.ttf", "NotoSansTamil", "normal");
-            }
-            if (fonts.bold) {
-                doc.addFileToVFS("NotoSansTamil-Bold.ttf", fonts.bold);
-                doc.addFont("NotoSansTamil-Bold.ttf", "NotoSansTamil", "bold");
-            }
-            const activeFontName = fonts.regular ? "NotoSansTamil" : "helvetica";
-            doc.setFont(activeFontName, "normal");
+            const activeFontName = await preparePdfForTamil(doc);
 
             let isFirstPage = true;
 
@@ -3280,7 +3230,7 @@ const BatchExportScreen: React.FC = () => {
                                 });
                             });
 
-                            autoTable(doc, {
+                            autoTableWithTamil(doc, {
                                 startY: 15,
                                 margin: { left: 20, right: 20 },
                                 theme: "grid",
@@ -3350,7 +3300,7 @@ const BatchExportScreen: React.FC = () => {
                                 });
                             });
 
-                            autoTable(doc, {
+                            autoTableWithTamil(doc, {
                                 startY: 25,
                                 head: [["S.No", "Group", "Account", "Date", "Voucher", "Debit", "Credit"]],
                                 body: flat,
@@ -3461,7 +3411,7 @@ const BatchExportScreen: React.FC = () => {
 
                         const { pdfFontSize, cellPad, columnStyles } = getDynamicTableStyles(headers, enabledCols, 277);
 
-                        autoTable(doc, {
+                        autoTableWithTamil(doc, {
                             startY: 25,
                             head: [headers],
                             body,
@@ -3560,7 +3510,7 @@ const BatchExportScreen: React.FC = () => {
                             totalCredit.toFixed(2)
                         ]);
 
-                        autoTable(doc, {
+                        autoTableWithTamil(doc, {
                             startY: 25,
                             head: tableHeaders,
                             body: tableBody,
@@ -3647,7 +3597,7 @@ const BatchExportScreen: React.FC = () => {
 
                         pdfBody.push(["", "", "Closing Balance", formatNum(parsed?.closing ?? 0)]);
 
-                        autoTable(doc, {
+                        autoTableWithTamil(doc, {
                             startY: 25,
                             head: [["Particulars (Debit)", "Debit Amt", "Particulars (Credit)", "Credit amt"]],
                             body: pdfBody,
@@ -3699,7 +3649,7 @@ const BatchExportScreen: React.FC = () => {
                         const head = [keys.map(k => k.replace(/_/g, " ").toUpperCase())];
                         const body = rows.map((r: any) => keys.map(k => String(r[k] ?? "")));
 
-                        autoTable(doc, {
+                        autoTableWithTamil(doc, {
                             startY: 25,
                             head,
                             body,
@@ -3756,7 +3706,7 @@ const BatchExportScreen: React.FC = () => {
                             }
                         });
 
-                        autoTable(doc, {
+                        autoTableWithTamil(doc, {
                             startY: 18,
                             head: [["Account Name", "Days", data.amountColumnTitle]],
                             body: tableBody,
@@ -3839,7 +3789,7 @@ const BatchExportScreen: React.FC = () => {
 
                         const { pdfFontSize, cellPad, columnStyles } = getDynamicTableStyles(headRow, activeCols, 277);
 
-                        autoTable(doc, {
+                        autoTableWithTamil(doc, {
                             startY: 22,
                             head: tableHead,
                             body: tableBody,
@@ -3927,7 +3877,7 @@ const BatchExportScreen: React.FC = () => {
                         const allColConfigs = [{ key: "Stock_Group", label: "Stock Group" }, ...activeCols];
                         const { pdfFontSize, cellPad, columnStyles } = getDynamicTableStyles(headRow, allColConfigs, 277);
 
-                        autoTable(doc, {
+                        autoTableWithTamil(doc, {
                             startY: 22,
                             head: tableHead,
                             body: tableBody,
@@ -4003,7 +3953,7 @@ const BatchExportScreen: React.FC = () => {
                                 }),
                             ]);
 
-                            autoTable(doc, {
+                            autoTableWithTamil(doc, {
                                 startY: 25,
                                 head,
                                 body,

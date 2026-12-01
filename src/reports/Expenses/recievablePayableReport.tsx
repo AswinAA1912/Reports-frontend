@@ -37,6 +37,7 @@ import {
     OutstandingManagementItem,
 } from "../../services/outstandingManagementReport.service";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 
 /* ================= TYPES & HELPERS ================= */
 
@@ -505,7 +506,7 @@ const OutstandingManagementReport: React.FC = () => {
             } else {
                 const res = await SettingsService.saveReportSettings({
                     reportName: reportName.trim(),
-                    parentReport: parentReportName,
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
                     abstractSP: "EXTERNAL_API",
                     expandedSP: "EXTERNAL_API",
                     abstractColumns: payloadColumns,

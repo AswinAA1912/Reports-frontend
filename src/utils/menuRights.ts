@@ -1,6 +1,10 @@
 import { MenuService } from "../services/menus.service";
 import { UserRightsService } from "../services/userRights.service";
 import { SettingsService } from "../services/reportSettings.services";
+import {
+  registerMenuParentNames,
+  isMenuAllowedByParentReports,
+} from "./reportParentRegistry";
 
 export interface MenuItem {
   id: number;
@@ -18,6 +22,7 @@ export const fetchAndFilterMenus = async (user: any): Promise<MenuItem[]> => {
   // 1. Fetch raw menus from the API
   const menuRes = await MenuService.getMenus();
   const rawMenus = menuRes.data?.data || [];
+  registerMenuParentNames(rawMenus);
 
   // Flatten active submenus (menu_type 1 is main menu, is_active 3 is active)
   let subMenus: MenuItem[] = rawMenus
@@ -76,7 +81,7 @@ export const fetchAndFilterMenus = async (user: any): Promise<MenuItem[]> => {
         return subMenus
           .filter((sub) =>
             allowedMenuIds.includes(sub.id) ||
-            allowedParentReports.has(sub.name.toUpperCase())
+            isMenuAllowedByParentReports(allowedParentReports, sub.name, sub.rUrl)
           )
           .sort((a, b) => a.display_order - b.display_order);
       }

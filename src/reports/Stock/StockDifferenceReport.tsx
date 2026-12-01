@@ -36,6 +36,7 @@ import jsPDF from "jspdf";
 import { preparePdfForTamil, autoTableWithTamil, drawTextWithTamil } from "../../utils/tamilPdfHelper";
 import { toast } from "react-toastify";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 
 import {
     StockDifferenceService,
@@ -351,7 +352,7 @@ const StockDifferenceReport: React.FC = () => {
             } else {
                 const res = await SettingsService.saveReportSettings({
                     reportName: reportName.trim(),
-                    parentReport: parentReportName,
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
                     abstractSP: godownIdStr || "EXTERNAL_API",
                     expandedSP: godownIdStr || "EXTERNAL_API",
                     abstractColumns: payloadColumns,

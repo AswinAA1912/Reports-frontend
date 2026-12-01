@@ -58,6 +58,13 @@ import * as XLSX from "xlsx-js-style";
 import Header from "../Layout/Header";
 import { MenuService } from "../services/menus.service";
 import { SettingsService } from "../services/reportSettings.services";
+import {
+    registerMenuParentNames,
+    resolveCanonicalParentName,
+    getParentReportQueryVariants,
+    getTemplatesForMenuItem,
+    areParentReportsEquivalent,
+} from "../utils/reportParentRegistry";
 import { SalesReportLedgerService, SalesReportItemService } from "../services/SalesReport.service";
 import { onlinePaymentReportService } from "../services/expenseReport.service";
 import { mapExpenseData } from "../reports/Expenses/ExpensesReport";
@@ -93,6 +100,11 @@ import { itemwisestockvaluereportservice, godownwisestockvaluereportservice } fr
 import { stockValueReportService } from "../services/stockValueRateMaster.service";
 import { ShetSheetReportService, ShetSheetItem } from "../services/ShetSheetReport.service";
 import { StockDifferenceService, StockDifferenceItem } from "../services/Stock Difference.service";
+import {
+    InwardActivityService,
+    INITIAL_INWARD_ACTIVITY_COLUMNS,
+    buildInwardActivityRows,
+} from "../services/InwardActivityService";
 
 const formatINR = (v: number) =>
     new Intl.NumberFormat("en-IN", {
@@ -1499,6 +1511,83 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 toDate: to,
             };
         }
+    },
+
+    // 20. INWARD ACTIVITY REPORT
+    "/inwardactivity": {
+        modes: ["Default"],
+        exportTypes: ["Standard"],
+        fetchData: async ({ from, to, templateId }) => {
+            const res = await InwardActivityService.getInwardActivity({
+                Fromdate: from,
+                Todate: to,
+            });
+            const list = Array.isArray(res.data?.data)
+                ? res.data.data
+                : Array.isArray(res.data)
+                ? res.data
+                : [];
+            let rows = buildInwardActivityRows(list);
+
+            let templateCols: any[] = INITIAL_INWARD_ACTIVITY_COLUMNS.map((c) => ({
+                key: c.key,
+                label: c.label,
+                enabled: c.enabled,
+                order: c.order,
+            }));
+
+            if (templateId && templateId !== "default") {
+                try {
+                    const tRes = await SettingsService.getReportEditData({
+                        reportId: Number(templateId),
+                        typeId: 1,
+                    });
+                    if (tRes.data?.success && tRes.data.data) {
+                        const cols = tRes.data.data.columns || [];
+                        if (Array.isArray(cols) && cols.length > 0) {
+                            templateCols = cols
+                                .filter((c: any) => Number(c.enabled) === 1 || c.enabled === true)
+                                .sort((a: any, b: any) => Number(a.order ?? 0) - Number(b.order ?? 0));
+                        }
+                        const info = tRes.data.data.reportInfo || tRes.data.data;
+                        const rawPreset = info?.Preset_Config;
+                        if (rawPreset) {
+                            const cfg = typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset;
+                            if (cfg?.columnFilters) {
+                                rows = rows.filter((row: any) => {
+                                    for (const [k, vals] of Object.entries(cfg.columnFilters as Record<string, string[]>)) {
+                                        if (Array.isArray(vals) && vals.length > 0 && !vals.includes(String(row[k] ?? ""))) {
+                                            return false;
+                                        }
+                                    }
+                                    return true;
+                                });
+                            }
+                            if (cfg?.rangeFilter) {
+                                rows = rows.filter((row: any) => {
+                                    for (const [k, range] of Object.entries(cfg.rangeFilter as Record<string, [number, number]>)) {
+                                        if (Array.isArray(range)) {
+                                            const num = Number(row[k] ?? 0);
+                                            if (num < range[0] || num > range[1]) return false;
+                                        }
+                                    }
+                                    return true;
+                                });
+                            }
+                        }
+                    }
+                } catch (e) {
+                    console.warn("Failed to load template details for Inward Activity export:", e);
+                }
+            }
+
+            return {
+                type: "table",
+                title: "Inward Activity",
+                rows,
+                templateCols,
+            };
+        }
     }
 };
 
@@ -1586,6 +1675,7 @@ const BatchExportScreen: React.FC = () => {
         ])
             .then(([resMenus, resSP]) => {
                 const menus = resMenus.data?.data || [];
+                registerMenuParentNames(menus);
                 const spMappings = (resSP.data?.data || []) as any[];
 
                 const found: Array<{
@@ -1615,7 +1705,8 @@ const BatchExportScreen: React.FC = () => {
 
                         // Find matching SP mapping if available
                         const spMatch = spMappings.find((sp) =>
-                            sp.Report_Name?.trim().toLowerCase() === name.trim().toLowerCase()
+                            areParentReportsEquivalent(sp.Report_Name, name) ||
+                            areParentReportsEquivalent(sp.Report_Name, path)
                         );
 
                         const modes = override?.modes || (spMatch ? ["Abstract", "Expanded"] : ["Default"]);
@@ -1698,12 +1789,13 @@ const BatchExportScreen: React.FC = () => {
                     "/ratemaster": "Rate Master",
                     "/shetSheet": "Shet Sheet Report",
                     "/stockdifference": "Stock Difference Report",
+                    "/inwardactivity": "Inward Activity",
                 };
 
                 Object.entries(CUSTOM_CATALOG_OVERRIDES).forEach(([cPath, cDef]) => {
                     const normPath = cPath.toLowerCase();
                     if (!found.some((f) => f.path.toLowerCase() === normPath || f.key === normPath.replace(/[\/\-_]/g, ""))) {
-                        const defaultName = customNames[normPath] || normPath.replace("/", "").toUpperCase();
+                        const defaultName = resolveCanonicalParentName(cPath, customNames[normPath]);
                         const key = normPath.replace(/[\/\-_]/g, "");
                         found.push({
                             key,
@@ -1730,102 +1822,38 @@ const BatchExportScreen: React.FC = () => {
             });
     }, []);
 
-    /* Helper: Fetch templates with dynamic multi-variant & reportList fallback */
-    const fetchTemplatesForParent = async (parentReportName: string) => {
-        let templates: Array<{ id: number; name: string }> = [];
-        const clean = (parentReportName || "").trim();
-        const normClean = clean.toLowerCase().replace(/[\s\-_/]/g, "");
+    /* Helper: Fetch templates with unified registry aliases & reportList merge */
+    const fetchTemplatesForParent = async (parentReportName: string, reportPath?: string) => {
+        const templates: Array<{ id: number; name: string }> = [];
+        const addTemplate = (t: any) => {
+            const id = Number(t?.Report_Id ?? t?.id);
+            const name = String(t?.Report_Name ?? t?.name ?? "").trim();
+            if (!isNaN(id) && name && !templates.some((ex) => ex.id === id)) {
+                templates.push({ id, name });
+            }
+        };
 
-        const isRecOrOut = normClean.includes("recievable") || normClean.includes("receivable") || normClean.includes("outstanding");
-
-        const variants = Array.from(
-            new Set([
-                clean,
-                clean.toUpperCase(),
-                clean.toLowerCase(),
-                clean.replace(/\s+/g, ""),
-                clean.replace(/[\/\-_]/g, " ").trim(),
-                clean.replace(/[\/\-_]/g, "").trim(),
-                // Specific report aliases
-                clean === "SHETSHEET REPORT" || clean === "SHET SHEET REPORT" || clean.toLowerCase().includes("shet")
-                    ? "SHET SHEET REPORT"
-                    : "",
-                clean.toLowerCase().includes("stock difference") ? "STOCK DIFFERENCE REPORT" : "",
-                clean.toLowerCase().includes("rate master") ? "RATE MASTER ADMIN" : "",
-                clean.toLowerCase().includes("overall staff") ? "Overall Staff Report" : "",
-                clean.toLowerCase().includes("ledger") && clean.toLowerCase().includes("item") ? "LEDGER WISE ITEM" : "",
-                isRecOrOut ? "OUTSTANDING MANAGEMENT" : "",
-                isRecOrOut ? "RECIEVABLE PAYABLE" : "",
-                isRecOrOut ? "RECEIVABLE PAYABLE" : "",
-            ])
-        ).filter(Boolean);
-
-        for (const variant of variants) {
+        const variants = getParentReportQueryVariants(parentReportName, reportPath);
+        for (const variant of variants.slice(0, 8)) {
             try {
                 const res = await SettingsService.getReportsByParent(variant);
                 const data = res.data?.data || [];
-                if (data.length > 0) {
-                    const mapped = data.map((t: any) => ({
-                        id: t.Report_Id || t.id,
-                        name: t.Report_Name || t.name,
-                    }));
-                    mapped.forEach((m: any) => {
-                        if (!templates.some((ex) => ex.id === m.id)) {
-                            templates.push(m);
-                        }
-                    });
+                if (Array.isArray(data)) {
+                    data.forEach(addTemplate);
                 }
-            } catch (e) {
+            } catch {
                 // Try next variant
             }
         }
 
-        // Dynamic fallback: If no templates found via getReportsByParent, query the full reportList dynamically
-        if (templates.length === 0) {
-            try {
-                const listRes = await SettingsService.getReportList();
-                const allData = listRes.data?.data || (Array.isArray(listRes.data) ? listRes.data : {});
-
-                // If grouped object { "PARENT_NAME": [ { Report_Id, Report_Name, ... } ] }
-                let allReports: any[] = [];
-                if (Array.isArray(allData)) {
-                    allReports = allData;
-                } else if (allData && typeof allData === "object") {
-                    Object.entries(allData).forEach(([parentKey, list]: [string, any]) => {
-                        if (Array.isArray(list)) {
-                            list.forEach((item: any) => {
-                                allReports.push({
-                                    ...item,
-                                    Parent_Report: item.Parent_Report || parentKey
-                                });
-                            });
-                        }
-                    });
-                }
-
-                if (allReports.length > 0) {
-                    const matched = allReports.filter((r: any) => {
-                        const rParent = String(r.Parent_Report || "").toLowerCase().replace(/[\s\-_/]/g, "");
-                        const rName = String(r.Report_Name || "").toLowerCase().replace(/[\s\-_/]/g, "");
-                        if (isRecOrOut) {
-                            return rParent.includes("outstanding") || rParent.includes("recievable") || rParent.includes("receivable");
-                        }
-                        return (
-                            (rParent && (rParent === normClean || rParent.includes(normClean) || normClean.includes(rParent))) ||
-                            (rName && (rName === normClean || rName.includes(normClean)))
-                        );
-                    });
-
-                    if (matched.length > 0) {
-                        templates = matched.map((t: any) => ({
-                            id: t.Report_Id || t.id,
-                            name: t.Report_Name || t.name,
-                        }));
-                    }
-                }
-            } catch (err) {
-                console.warn("Dynamic template discovery fallback error:", err);
-            }
+        // Always merge matching entries from full reportList so templates saved under any alias appear
+        try {
+            const listRes = await SettingsService.getReportList();
+            const allData = listRes.data?.data ?? (Array.isArray(listRes.data) ? listRes.data : {});
+            const matched = getTemplatesForMenuItem(allData, parentReportName, reportPath);
+            matched.forEach(addTemplate);
+        } catch (err) {
+            console.warn("Dynamic template discovery error:", err);
         }
 
         return templates;
@@ -1839,7 +1867,7 @@ const BatchExportScreen: React.FC = () => {
         const cat = item.definition;
 
         // Fetch templates for this report
-        const templates = await fetchTemplatesForParent(cat.parentReportName);
+        const templates = await fetchTemplatesForParent(cat.parentReportName, cat.path);
 
         const newConfig: SelectedReportConfig = {
             id: `${cat.key}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -1986,7 +2014,7 @@ const BatchExportScreen: React.FC = () => {
                 const cat = foundMenu?.definition;
                 if (!cat) continue;
 
-                const templates = await fetchTemplatesForParent(cat.parentReportName);
+                const templates = await fetchTemplatesForParent(cat.parentReportName, cat.path);
 
                 reconstructed.push({
                     id: `${cat.key}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,

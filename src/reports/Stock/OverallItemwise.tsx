@@ -43,6 +43,7 @@ import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import { toast } from "react-toastify";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import { employeeReportGroupService, VoucherType, GodownMaster } from "../../services/staffBasedReport.services";
 import { useAuth } from "../../auth/authContext";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
@@ -2645,7 +2646,7 @@ const OverallItemwise: React.FC = () => {
 
                 await SettingsService.saveReportSettings({
                     reportName,
-                    parentReport: parentReportName,
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
                     abstractSP: "SP_Get_EmployeeReport_EmployeeInvoices_with_ITEM",
                     expandedSP: "SP_Get_EmployeeReport_EmployeeInvoices_with_ITEM",
                     abstractColumns: payloadColumns,

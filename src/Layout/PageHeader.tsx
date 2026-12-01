@@ -26,6 +26,14 @@ import { useAuth, Company } from "../auth/authContext";
 import { MenuService } from "../services/menus.service";
 import { UserRightsService } from "../services/userRights.service";
 import { handleExternalOrMenuNavigation } from "../utils/navigation";
+import {
+  registerMenuParentNames,
+  resolveCanonicalParentName,
+  getParentReportQueryVariants,
+  getTemplatesForMenuItem,
+  isMenuAllowedByParentReports,
+  areParentReportsEquivalent,
+} from "../utils/reportParentRegistry";
 
 export type ToggleMode = "Abstract" | "Expanded";
 
@@ -57,6 +65,7 @@ interface PageHeaderProps {
   settingsSlot?: React.ReactNode;
   infoSlot?: React.ReactNode;
   showPages?: boolean;
+  showTemplates?: boolean;
   onReportChange?: (report: any) => void;
   onQuickSave?: (parentName: string) => void;
   parentReportName?: string;
@@ -75,6 +84,7 @@ const PageHeader: React.FC<PageHeaderProps> = ({
   settingsSlot,
   infoSlot,
   showPages = true,
+  showTemplates = true,
   onReportChange,
   onQuickSave,
   parentReportName
@@ -110,17 +120,32 @@ const PageHeader: React.FC<PageHeaderProps> = ({
     return routeMap[location.pathname] || location.pathname;
   }, [routeMap, location.pathname]);
 
+  const matchedMenuPage = useMemo(() => {
+    return pages.find(
+      (p) =>
+        p.path.toLowerCase() === selectedPath.toLowerCase() ||
+        (parentReportName && areParentReportsEquivalent(p.label, parentReportName))
+    );
+  }, [pages, selectedPath, parentReportName]);
+
   const currentPageLabel = useMemo(() => {
     return (
-      parentReportName ||
-      pages.find((p) => p.path === selectedPath)?.label ||
+      matchedMenuPage?.label ||
+      resolveCanonicalParentName(selectedPath, parentReportName) ||
       location.pathname.replace("/", "").replace(/-/g, " ").toUpperCase()
     );
-  }, [parentReportName, pages, selectedPath, location.pathname]);
+  }, [matchedMenuPage, selectedPath, parentReportName, location.pathname]);
 
   const currentPage = useMemo(() => {
-    return pages.find((p) => p.label.toUpperCase() === currentPageLabel.toUpperCase() || p.path === selectedPath);
-  }, [pages, currentPageLabel, selectedPath]);
+    return (
+      matchedMenuPage ||
+      pages.find(
+        (p) =>
+          areParentReportsEquivalent(p.label, currentPageLabel) ||
+          p.path.toLowerCase() === selectedPath.toLowerCase()
+      )
+    );
+  }, [matchedMenuPage, pages, currentPageLabel, selectedPath]);
 
   const hasBaseMenuAccess = useMemo(() => {
     return isDevOrAdmin || !!(currentPage?.id && userAllowedMenuIds.includes(currentPage.id));
@@ -138,7 +163,7 @@ const PageHeader: React.FC<PageHeaderProps> = ({
     }
     if (parentReportName) {
       const labelMatch = pages.find(
-        (p) => p.label.trim().toUpperCase() === parentReportName.trim().toUpperCase()
+        (p) => areParentReportsEquivalent(p.label, parentReportName)
       );
       if (labelMatch) {
         return labelMatch.path;
@@ -152,7 +177,7 @@ const PageHeader: React.FC<PageHeaderProps> = ({
     const hasCurrent = pages.some(
       (p) =>
         p.path.toLowerCase() === selectedPath.toLowerCase() ||
-        (parentReportName && p.label.trim().toUpperCase() === parentReportName.trim().toUpperCase())
+        (parentReportName && areParentReportsEquivalent(p.label, parentReportName))
     );
     if (!hasCurrent && currentPageLabel) {
       return [
@@ -211,6 +236,7 @@ const PageHeader: React.FC<PageHeaderProps> = ({
 
         const res = await MenuService.getMenus();
         const menus = res.data.data;
+        registerMenuParentNames(menus);
 
         const parentPages: Page[] = [];
         const subRouteMap: Record<string, string> = {};
@@ -227,7 +253,7 @@ const PageHeader: React.FC<PageHeaderProps> = ({
                 if (
                   !isDevOrAdmin &&
                   !allowedMenuIds.includes(sub.id) &&
-                  !allowedParentReports.has(sub.name.toUpperCase())
+                  !isMenuAllowedByParentReports(allowedParentReports, sub.name, sub.rUrl)
                 ) {
                   return;
                 }
@@ -296,31 +322,49 @@ const PageHeader: React.FC<PageHeaderProps> = ({
     const loadTemplates = async () => {
       try {
         let templatesList: any[] = [];
-        const res = await SettingsService.getReportsByParent(currentPageLabel);
+        const seenIds = new Set<number>();
+        const pushUnique = (arr: any[]) => {
+          arr.forEach((t: any) => {
+            const id = Number(t?.Report_Id ?? t?.id);
+            if (!isNaN(id) && !seenIds.has(id)) {
+              seenIds.add(id);
+              templatesList.push(t);
+            }
+          });
+        };
 
+        const res = await SettingsService.getReportsByParent(currentPageLabel);
         if (res.data.success && Array.isArray(res.data.data)) {
-          templatesList = res.data.data;
+          pushUnique(res.data.data);
         }
 
-        // Cross-alias lookup for OUTSTANDING MANAGEMENT <-> RECIEVABLE PAYABLE
-        const normLabel = currentPageLabel.toUpperCase().trim();
-        if (normLabel.includes("OUTSTANDING MANAGEMENT") || normLabel.includes("RECIEVABLE PAYABLE") || normLabel.includes("RECEIVABLE PAYABLE")) {
-          const alternate = (normLabel.includes("RECIEVABLE") || normLabel.includes("RECEIVABLE"))
-            ? "OUTSTANDING MANAGEMENT"
-            : "RECIEVABLE PAYABLE";
+        // Cross-alias lookup & reportList fallback so legacy + canonical Parent_Report templates all load
+        const variants = getParentReportQueryVariants(currentPageLabel, selectedPath, parentReportName)
+          .filter((v) => v !== currentPageLabel);
 
+        for (const variant of variants.slice(0, 6)) {
           try {
-            const altRes = await SettingsService.getReportsByParent(alternate);
+            const altRes = await SettingsService.getReportsByParent(variant);
             if (altRes.data.success && Array.isArray(altRes.data.data)) {
-              altRes.data.data.forEach((altT: any) => {
-                if (!templatesList.some((t: any) => t.Report_Id === altT.Report_Id)) {
-                  templatesList.push(altT);
-                }
-              });
+              pushUnique(altRes.data.data);
             }
-          } catch (altErr) {
+          } catch {
             // ignore
           }
+        }
+
+        try {
+          const allListRes = await SettingsService.getReportList();
+          const allTemplatesData = allListRes.data?.data ?? (Array.isArray(allListRes.data) ? allListRes.data : {});
+          const matchedFromList = getTemplatesForMenuItem(
+            allTemplatesData,
+            currentPageLabel,
+            selectedPath,
+            parentReportName
+          );
+          pushUnique(matchedFromList);
+        } catch {
+          // ignore
         }
 
         if (templatesList.length > 0 || res.data.success) {
@@ -470,7 +514,7 @@ const PageHeader: React.FC<PageHeaderProps> = ({
                 </Select>
               ))}
 
-            {templates.length > 0 && (
+            {showTemplates && templates.length > 0 && (
               <Select
                 size="small"
                 disabled={!hasBaseMenuAccess && templates.length <= 1}

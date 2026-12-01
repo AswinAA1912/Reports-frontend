@@ -57,6 +57,7 @@ import { SortableHeaderLabel } from "../../Components/SortableHeaderLabel";
 import { NumericalFilterMenu } from "../../Components/NumericalFilterMenu";
 import { useNumericalFilter } from "../../hooks/useNumericalFilter";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import {
     ShetSheetReportService,
     ShetSheetItem,
@@ -667,7 +668,7 @@ const ShetSheetReport: React.FC = () => {
             } else {
                 const saveRes: any = await SettingsService.saveReportSettings({
                     reportName: reportName.trim(),
-                    parentReport: parentReportName,
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
                     abstractSP: "EXTERNAL_API",
                     expandedSP: "EXTERNAL_API",
                     abstractColumns: payloadColumns,

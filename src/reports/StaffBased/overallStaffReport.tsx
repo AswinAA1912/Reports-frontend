@@ -49,6 +49,7 @@ import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import { toast } from "react-toastify";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import { employeeReportGroupService, VoucherType, GodownMaster } from "../../services/staffBasedReport.services";
 import { useAuth } from "../../auth/authContext";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from "@dnd-kit/core";
@@ -908,7 +909,7 @@ const OverallStaffReport: React.FC = () => {
 
                 await SettingsService.saveReportSettings({
                     reportName,
-                    parentReport: parentReportName,
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
                     abstractSP: "SP_Get_EmployeeReport_By_CostCategory_AllModules",
                     expandedSP: "SP_Get_EmployeeReport_By_CostCategory_AllModules",
                     abstractColumns: payloadColumns,

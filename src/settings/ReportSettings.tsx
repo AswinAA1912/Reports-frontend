@@ -16,6 +16,7 @@ import { toast, ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import { useSearchParams, useNavigate, } from "react-router-dom";
 import { SettingsService, Settings, SaveReportPayload } from "../services/reportSettings.services";
+import { areParentReportsEquivalent } from "../utils/reportParentRegistry";
 
 /* ================= TYPES ================= */
 
@@ -172,7 +173,7 @@ const ReportSettings: React.FC = () => {
 
             // 🔥 STEP 3: FIND PARENT SETTING
             const parentSetting = settingsList.find(
-                s => s.Report_Name === reportInfo.Parent_Report
+                s => areParentReportsEquivalent(s.Report_Name, reportInfo.Parent_Report)
             );
 
             if (!parentSetting) {

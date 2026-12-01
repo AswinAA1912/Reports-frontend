@@ -67,6 +67,7 @@ import PageHeader from "../../Layout/PageHeader";
 import ReportFilterDrawer, { DropdownOption } from "../../Components/ReportFilterDrawer";
 import CommonPagination from "../../Components/CommonPagination";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import {
     AccountingOutstandingItem,
     AccountingOutstandingService,
@@ -868,7 +869,7 @@ const AccountingOutstandingReport: React.FC = () => {
             } else {
                 await SettingsService.saveReportSettings({
                     reportName,
-                    parentReport: parentReportName,
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
                     abstractSP: REPORT_SP,
                     expandedSP: REPORT_SP,
                     abstractColumns: payload,

@@ -1,5 +1,32 @@
 import axios from "axios";
 import { getBaseURL } from "../config/portalBaseURL";
+import { normalizeRoutePath, resolveCanonicalParentName } from "../utils/reportParentRegistry";
+
+const NON_REPORT_ROUTES = new Set([
+    "/reportsettings",
+    "/templatelist",
+    "/reportlist",
+    "/userrights",
+    "/batchexport",
+]);
+
+function withCanonicalParent<T extends { parentReport?: string }>(payload: T): T {
+    if (!payload) return payload;
+    const currentPath =
+        typeof window !== "undefined" ? normalizeRoutePath(window.location.pathname) : "";
+    const useCurrentRoute = Boolean(currentPath && !NON_REPORT_ROUTES.has(currentPath));
+    const canonicalParent = resolveCanonicalParentName(
+        useCurrentRoute ? currentPath : undefined,
+        payload.parentReport
+    );
+    if (!canonicalParent || canonicalParent === payload.parentReport) {
+        return payload;
+    }
+    return {
+        ...payload,
+        parentReport: canonicalParent,
+    };
+}
 
 /* ================= TYPES ================= */
 
@@ -77,13 +104,13 @@ export const SettingsService = {
         axios.post<{ success: boolean; message: string }>(
             // `http://192.168.1.92:9001/api/reports/settings/saveReport`,
             `${getBaseURL()}api/reports/settings/saveReport`,
-            payload
+            withCanonicalParent(payload)
         ),
     saveReportSettings: (payload: any) =>
         axios.post<{ success: boolean; message: string }>(
             // `http://192.168.1.92:9001/api/reports/settings/saveReport`,
             `${getBaseURL()}api/reports/settings/saveReport`,
-            payload
+            withCanonicalParent(payload)
         ),
 
     // 🔹 4. get Reports

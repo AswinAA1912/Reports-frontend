@@ -34,6 +34,7 @@ import {
   Layers as LayersIcon,
   Badge as BadgeIcon,
   Person as PersonIcon,
+  Refresh as RefreshIcon,
 } from "@mui/icons-material";
 import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -41,6 +42,10 @@ import PageHeader from "../Layout/PageHeader";
 import { MenuService } from "../services/menus.service";
 import { UserRightsService, UserDropdownItem, UserTypeItem } from "../services/userRights.service";
 import { SettingsService } from "../services/reportSettings.services";
+import {
+  registerMenuParentNames,
+  getTemplatesForMenuItem,
+} from "../utils/reportParentRegistry";
 
 interface MenuFlatItem {
   id: number;
@@ -51,6 +56,9 @@ interface MenuFlatItem {
 }
 
 const UserRights: React.FC = () => {
+
+  const [rawMenusData, setRawMenusData] = useState<any[]>([]);
+
   // User Types state
   const [userTypes, setUserTypes] = useState<UserTypeItem[]>([]);
   const [selectedUserType, setSelectedUserType] = useState<UserTypeItem | null>(null);
@@ -75,6 +83,40 @@ const UserRights: React.FC = () => {
   // Collapse/Expand state for main categories
   const [expandedCategories, setExpandedCategories] = useState<Record<string, boolean>>({});
   const [templatesData, setTemplatesData] = useState<Record<string, any>>({});
+  const [refreshingMenus, setRefreshingMenus] = useState(false);
+
+  const loadMenusAndTemplates = async () => {
+    let templatesObj: any = {};
+    try {
+      const templatesRes = await SettingsService.getReportList();
+      if (templatesRes.data?.success !== false) {
+        templatesObj =
+          templatesRes.data?.data ??
+          (Array.isArray(templatesRes.data) ? templatesRes.data : {});
+      }
+    } catch (tErr) {
+      console.error("Error loading templates in UserRights:", tErr);
+    }
+    setTemplatesData(templatesObj);
+
+    const menuRes = await MenuService.getMenus();
+    const menusData = menuRes.data?.data || [];
+    registerMenuParentNames(menusData);
+    setRawMenusData(menusData);
+  };
+
+  const handleRefreshMenusAndTemplates = async () => {
+    setRefreshingMenus(true);
+    try {
+      await loadMenusAndTemplates();
+      toast.success("Menus & templates refreshed");
+    } catch (err) {
+      console.error("Failed to refresh menus & templates:", err);
+      toast.error("Failed to refresh menus & templates");
+    } finally {
+      setRefreshingMenus(false);
+    }
+  };
 
   // 1. Fetch Users, User Types and Menus on load
   useEffect(() => {
@@ -102,63 +144,7 @@ const UserRights: React.FC = () => {
           toast.error("Failed to load users list");
         }
 
-        // Fetch all templates
-        let templatesObj = {};
-        try {
-          const templatesRes = await SettingsService.getReportList();
-          if (templatesRes.data?.success) {
-            templatesObj = templatesRes.data.data || {};
-          }
-        } catch (tErr) {
-          console.error("Error loading templates in UserRights:", tErr);
-        }
-        setTemplatesData(templatesObj);
-
-        // Fetch all available menus
-        const menuRes = await MenuService.getMenus();
-        const menusData = menuRes.data?.data || [];
-
-        // Flatten menus (Main Menu -> SubMenu -> ChildMenu)
-        const flat: MenuFlatItem[] = [];
-        const initialExpanded: Record<string, boolean> = {};
-
-        menusData.forEach((mainMenu: any) => {
-          if (mainMenu.is_active === 3) {
-            initialExpanded[mainMenu.name] = true;
-
-            if (mainMenu.SubMenu && mainMenu.SubMenu.length > 0) {
-              mainMenu.SubMenu.forEach((sub: any) => {
-                if (sub.is_active === 3) {
-                  flat.push({
-                    id: sub.id,
-                    name: sub.name,
-                    parentName: mainMenu.name,
-                    parentId: mainMenu.id,
-                    rUrl: sub.rUrl,
-                  });
-
-                  // ChildMenus if any
-                  if (sub.ChildMenu && sub.ChildMenu.length > 0) {
-                    sub.ChildMenu.forEach((child: any) => {
-                      if (child.is_active === 3) {
-                        flat.push({
-                          id: child.id,
-                          name: `${sub.name} ➔ ${child.name}`,
-                          parentName: mainMenu.name,
-                          parentId: sub.id,
-                          rUrl: child.rUrl,
-                        });
-                      }
-                    });
-                  }
-                }
-              });
-            }
-          }
-        });
-
-        setFlatMenus(flat);
-        setExpandedCategories(initialExpanded);
+        await loadMenusAndTemplates();
       } catch (err: any) {
         console.error("Error loading initial data:", err);
         toast.error("Failed to initialize screen data");
@@ -169,6 +155,33 @@ const UserRights: React.FC = () => {
 
     initData();
   }, []);
+
+  // Dynamically build flatMenus & expandedCategories whenever rawMenusData changes
+  // Show only active (is_active === 3) and menu_type === 2 items (exclude menu_type === 1 main menus)
+  useEffect(() => {
+    const flat: MenuFlatItem[] = [];
+    const initialExpanded: Record<string, boolean> = {};
+
+    rawMenusData.forEach((mainMenu: any) => {
+      if (Array.isArray(mainMenu.SubMenu) && mainMenu.SubMenu.length > 0) {
+        mainMenu.SubMenu.forEach((sub: any) => {
+          if (Number(sub.menu_type) === 2 && Number(sub.is_active) === 3) {
+            initialExpanded[mainMenu.name] = true;
+            flat.push({
+              id: sub.id,
+              name: sub.name,
+              parentName: mainMenu.name,
+              parentId: mainMenu.id,
+              rUrl: sub.rUrl,
+            });
+          }
+        });
+      }
+    });
+
+    setFlatMenus(flat);
+    setExpandedCategories(initialExpanded);
+  }, [rawMenusData]);
 
   // Helper to match user with selected UserType (by UserTypeId or UserType string)
   const isUserMatched = (u: UserDropdownItem, type: UserTypeItem) => {
@@ -337,10 +350,7 @@ const UserRights: React.FC = () => {
     }[] = [];
 
     flatMenus.forEach((item) => {
-      const templateKey = Object.keys(templatesData).find(
-        (k) => k.toUpperCase() === item.name.toUpperCase()
-      );
-      const itemTemplates = templateKey ? templatesData[templateKey] : [];
+      const itemTemplates = getTemplatesForMenuItem(templatesData, item.name, item.rUrl);
       const hasBaseAccess = userRightsIds.includes(Number(item.id));
       const activeTemplates = itemTemplates.filter((t: any) =>
         userRightsIds.includes(Number(t.Report_Id))
@@ -404,10 +414,7 @@ const UserRights: React.FC = () => {
     Object.values(filteredGroupedMenus).forEach((items) => {
       items.forEach((item) => {
         matchingIdsToRemove.add(Number(item.id));
-        const templateKey = Object.keys(templatesData).find(
-          (k) => k.toUpperCase() === item.name.toUpperCase()
-        );
-        const itemTemplates = templateKey ? templatesData[templateKey] : [];
+        const itemTemplates = getTemplatesForMenuItem(templatesData, item.name, item.rUrl);
         itemTemplates.forEach((t: any) => {
           matchingIdsToRemove.add(Number(t.Report_Id));
         });
@@ -510,30 +517,34 @@ const UserRights: React.FC = () => {
               color: "#ffffff",
               display: "flex",
               alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
               gap: 2,
               boxShadow: "0 4px 12px rgba(30, 58, 138, 0.15)",
               flexShrink: 0,
             }}
           >
-            <Box
-              sx={{
-                p: 0.75,
-                borderRadius: "50%",
-                background: "rgba(255, 255, 255, 0.15)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <SecurityIcon sx={{ fontSize: 22 }} />
-            </Box>
-            <Box>
-              <Typography variant="subtitle1" fontWeight={700} sx={{ lineHeight: 1.2 }}>
-                User Rights Management
-              </Typography>
-              <Typography variant="caption" sx={{ opacity: 0.9 }}>
-                Assign report and menu access to employees, salespersons, and distributors.
-              </Typography>
+            <Box display="flex" alignItems="center" gap={2}>
+              <Box
+                sx={{
+                  p: 0.75,
+                  borderRadius: "50%",
+                  background: "rgba(255, 255, 255, 0.15)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <SecurityIcon sx={{ fontSize: 22 }} />
+              </Box>
+              <Box>
+                <Typography variant="subtitle1" fontWeight={700} sx={{ lineHeight: 1.2 }}>
+                  User Rights Management
+                </Typography>
+                <Typography variant="caption" sx={{ opacity: 0.9 }}>
+                  Assign report and menu access to employees, salespersons, and distributors.
+                </Typography>
+              </Box>
             </Box>
           </Paper>
 
@@ -1155,9 +1166,27 @@ const UserRights: React.FC = () => {
                     mb={1.5}
                     flexShrink={0}
                   >
-                    <Typography variant="subtitle2" fontWeight={700}>
-                      Available Menus & Reports
-                    </Typography>
+                    <Box display="flex" alignItems="center" gap={0.75}>
+                      <Typography variant="subtitle2" fontWeight={700}>
+                        Available Menus & Reports
+                      </Typography>
+                      <Tooltip title="Refresh latest menus & templates">
+                        <span>
+                          <IconButton
+                            size="small"
+                            onClick={handleRefreshMenusAndTemplates}
+                            disabled={refreshingMenus}
+                            sx={{ p: 0.4 }}
+                          >
+                            {refreshingMenus ? (
+                              <CircularProgress size={14} />
+                            ) : (
+                              <RefreshIcon sx={{ fontSize: 16 }} />
+                            )}
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                    </Box>
 
                     {hasTargetSelection && (
                       <Box display="flex" gap={1}>
@@ -1258,10 +1287,7 @@ const UserRights: React.FC = () => {
 
                         // Count how many items in this category are active
                         const categoryActiveCount = items.filter((item) => {
-                          const templateKey = Object.keys(templatesData).find(
-                            (k) => k.toUpperCase() === item.name.toUpperCase()
-                          );
-                          const itemTemplates = templateKey ? templatesData[templateKey] : [];
+                          const itemTemplates = getTemplatesForMenuItem(templatesData, item.name, item.rUrl);
                           const activeTemplate = itemTemplates.find((t: any) =>
                             userRightsIds.includes(Number(t.Report_Id))
                           );
@@ -1332,10 +1358,7 @@ const UserRights: React.FC = () => {
                               }}>
                                 <Grid container spacing={1.5}>
                                   {items.map((item) => {
-                                    const templateKey = Object.keys(templatesData).find(
-                                      (k) => k.toUpperCase() === item.name.toUpperCase()
-                                    );
-                                    const itemTemplates = templateKey ? templatesData[templateKey] : [];
+                                    const itemTemplates = getTemplatesForMenuItem(templatesData, item.name, item.rUrl);
                                     const hasTemplates = itemTemplates.length > 0;
 
                                     const templateIds = itemTemplates.map((t: any) => Number(t.Report_Id));

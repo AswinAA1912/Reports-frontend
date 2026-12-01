@@ -67,6 +67,7 @@ import {
     LolLosColumn,
 } from "../../services/lollosColumns.service";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 
 /* ================= TYPES ================= */
 
@@ -990,7 +991,7 @@ const UnitEconomicsAdmin: React.FC = () => {
             } else {
                 await SettingsService.saveReportSettings({
                     reportName: reportName.trim(),
-                    parentReport: parentReportName,
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
                     abstractSP: REPORT_SP,
                     expandedSP: REPORT_SP,
                     abstractColumns: payload,

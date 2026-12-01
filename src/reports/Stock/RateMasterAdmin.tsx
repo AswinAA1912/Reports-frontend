@@ -55,6 +55,7 @@ import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import AppLayout from "../../Layout/appLayout";
 import PageHeader from "../../Layout/PageHeader";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import CommonPagination from "../../Components/CommonPagination";
 import jsPDF from "jspdf";
@@ -428,7 +429,7 @@ const RateMasterAdminReport: React.FC = () => {
             } else {
                 const saveRes: any = await SettingsService.saveReportSettings({
                     reportName: reportName.trim(),
-                    parentReport: parentReportName,
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
                     abstractSP: "Reporting_Online_Rate_Master_List_Admin",
                     expandedSP: "Reporting_Online_Rate_Master_List_Admin",
                     abstractColumns: abstractPayload,

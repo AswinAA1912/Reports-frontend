@@ -59,6 +59,7 @@ import PurchaseItemPaymentReport from "../reports/Purchase/PurchaseItemPaymentRe
 import ShetSheetReport from "../reports/Sales/ShetSheetReport";
 import StockDifferenceReport from "../reports/Stock/StockDifferenceReport";
 import TripwiseReport from "../reports/Logistics/TripwiseReport";
+import InwardActivity from "../reports/Purchase/InwardActivity";
 
 interface AppRoutingProps {
   setActiveCategory: (category: string) => void;
@@ -93,6 +94,9 @@ const URLSyncHandler: React.FC<{ setActiveCategory: (cat: string) => void }> = (
       "/purchaseInvoicePayment": "Purchase Item & Invoice Payment Report",
       "/groupwiseItem": "Group Wise Item",
       "/shetSheet": "Shet Sheet Report",
+      "/inwardActivity": "Inward Activity",
+      "/inwardactivity": "Inward Activity",
+      "/inward-activity": "Inward Activity",
       "/": "Login",
     };
 
@@ -805,6 +809,37 @@ const AppRouting: React.FC<AppRoutingProps> = ({
             <RequireAuth>
               <AppLayout fullWidth>
                 <TripwiseReport />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/inwardActivity"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <InwardActivity />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/inwardactivity"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <InwardActivity />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/inward-activity"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <InwardActivity />
               </AppLayout>
             </RequireAuth>
           }

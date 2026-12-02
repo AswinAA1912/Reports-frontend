@@ -1082,10 +1082,13 @@ const BatchwiseStockReport: React.FC = () => {
                     setBatchModalOpen(false);
                     setBatchDateAnchorEl(null);
                 }}
-                maxWidth="md"
+                maxWidth={false}
                 fullWidth
                 PaperProps={{
                     sx: {
+                        width: "94vw",
+                        maxWidth: "1450px",
+                        m: 2,
                         borderRadius: 3,
                         boxShadow: "0 20px 45px rgba(0,0,0,0.3)",
                         overflow: "hidden",
@@ -1419,9 +1422,9 @@ const BatchwiseStockReport: React.FC = () => {
                     ) : (
                         <TableContainer
                             sx={{
-                                maxHeight: "65vh",
+                                maxHeight: "68vh",
                                 overflowY: "auto",
-                                overflowX: "hidden",
+                                overflowX: "auto",
                             }}
                         >
                             <Table size="small" stickyHeader sx={{ width: "100%", tableLayout: "auto" }}>
@@ -1515,7 +1518,7 @@ const BatchwiseStockReport: React.FC = () => {
                                                 fontWeight: 700,
                                                 fontSize: "0.76rem",
                                                 py: 0.4,
-                                                width: 160,
+                                                minWidth: 180,
                                                 whiteSpace: "nowrap",
                                                 borderRight: "1px solid rgba(255, 255, 255, 0.1)",
                                                 zIndex: 3,
@@ -1532,7 +1535,7 @@ const BatchwiseStockReport: React.FC = () => {
                                                 fontWeight: 700,
                                                 fontSize: "0.76rem",
                                                 py: 0.4,
-                                                width: 120,
+                                                width: 95,
                                                 whiteSpace: "nowrap",
                                                 borderRight: "1px solid rgba(255, 255, 255, 0.1)",
                                                 zIndex: 3,
@@ -1549,7 +1552,7 @@ const BatchwiseStockReport: React.FC = () => {
                                                 fontWeight: 700,
                                                 fontSize: "0.76rem",
                                                 py: 0.4,
-                                                width: 120,
+                                                width: 95,
                                                 whiteSpace: "nowrap",
                                                 borderRight: "1px solid rgba(255, 255, 255, 0.1)",
                                                 zIndex: 3,
@@ -1566,7 +1569,7 @@ const BatchwiseStockReport: React.FC = () => {
                                                 fontWeight: 700,
                                                 fontSize: "0.76rem",
                                                 py: 0.4,
-                                                width: 125,
+                                                width: 100,
                                                 whiteSpace: "nowrap",
                                                 zIndex: 3,
                                             }}
@@ -1682,9 +1685,6 @@ const BatchwiseStockReport: React.FC = () => {
                                                         color: "#595a5cff",
                                                         fontWeight: row.invoice_no === "OB" ? 500 : 600,
                                                         whiteSpace: "nowrap",
-                                                        overflow: "hidden",
-                                                        textOverflow: "ellipsis",
-                                                        maxWidth: 140,
                                                     }}
                                                     title={row.invoice_no || ""}
                                                 >
@@ -1695,9 +1695,6 @@ const BatchwiseStockReport: React.FC = () => {
                                                     sx={{
                                                         py: 0.35,
                                                         whiteSpace: "nowrap",
-                                                        overflow: "hidden",
-                                                        textOverflow: "ellipsis",
-                                                        maxWidth: 240,
                                                     }}
                                                     title={row.Particulars || (isOB ? "Opening Balance" : "—")}
                                                 >
@@ -1720,9 +1717,6 @@ const BatchwiseStockReport: React.FC = () => {
                                                         fontSize: "0.75rem",
                                                         color: "#334155",
                                                         whiteSpace: "nowrap",
-                                                        overflow: "hidden",
-                                                        textOverflow: "ellipsis",
-                                                        maxWidth: 140,
                                                     }}
                                                     title={row.voucher_name || ""}
                                                 >
@@ -1735,9 +1729,6 @@ const BatchwiseStockReport: React.FC = () => {
                                                         fontSize: "0.75rem",
                                                         color: "#334155",
                                                         whiteSpace: "nowrap",
-                                                        overflow: "hidden",
-                                                        textOverflow: "ellipsis",
-                                                        maxWidth: 170,
                                                     }}
                                                     title={row.Retailer_Name || ""}
                                                 >

@@ -184,7 +184,7 @@ const TripwiseReport: React.FC = () => {
                     </Box>
                 ) : toggleMode === "Abstract" ? (
                     /* ================= 1. ABSTRACT VIEW (Matches Excel Content) ================= */
-                    <Box sx={{ maxWidth: 650, mx: "auto", width: "100%" }}>
+                    <Box sx={{ maxWidth: 650, mx: "auto", width: "100%", display: "flex", flexDirection: "column", gap: 3 }}>
                         <Paper sx={{ border: borderStyle, borderRadius: 1.5, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
                             {/* Godown Title */}
                             <Box sx={{ bgcolor: themeNavy, color: "#fff", py: 1.2, textAlign: "center", fontWeight: 700, fontSize: "1rem" }}>
@@ -225,10 +225,12 @@ const TripwiseReport: React.FC = () => {
                                     </TableRow>
                                 </TableBody>
                             </Table>
+                        </Paper>
 
-                            {/* Additional Summary Header */}
-                            <Box sx={{ bgcolor: "#f8fafc", py: 1, px: 2, borderTop: borderStyle, borderBottom: borderStyle }}>
-                                <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: themeNavy }}>
+                        {/* Separate Table: Additional Summary */}
+                        <Paper sx={{ border: borderStyle, borderRadius: 1.5, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
+                            <Box sx={{ bgcolor: themeNavy, color: "#fff", py: 1, px: 2 }}>
+                                <Typography sx={{ fontWeight: 700, fontSize: "0.92rem" }}>
                                     Additional Summary
                                 </Typography>
                             </Box>

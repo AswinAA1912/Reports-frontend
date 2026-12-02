@@ -176,7 +176,7 @@ const InwardActivity: React.FC = () => {
 
   // Pagination
   const [page, setPage] = useState(1);
-  const [rowsPerPage, setRowsPerPage] = useState(50);
+  const [rowsPerPage, setRowsPerPage] = useState(100);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
@@ -207,8 +207,8 @@ const InwardActivity: React.FC = () => {
       const list = Array.isArray(res.data?.data)
         ? res.data.data
         : Array.isArray(res.data)
-        ? res.data
-        : [];
+          ? res.data
+          : [];
       setRawRows(buildInwardActivityRows(list));
       setPage(1);
     } catch (err) {
@@ -452,6 +452,9 @@ const InwardActivity: React.FC = () => {
               if (cell.v === "Converted") {
                 textColor = "15803D";
                 fillColor = "DCFCE7";
+              } else if (cell.v === "Not converted") {
+                textColor = "854D0E";
+                fillColor = "FEF9C3";
               } else {
                 textColor = "B91C1C";
                 fillColor = "FEE2E2";
@@ -466,8 +469,8 @@ const InwardActivity: React.FC = () => {
                   C === 0 || colKey === "P_Order_Label" || colKey === "P_Invoices_Label" || colKey === "Trip_Status"
                     ? "center"
                     : isNumeric
-                    ? "right"
-                    : "left",
+                      ? "right"
+                      : "left",
                 vertical: "center",
               },
               border: borderAll,
@@ -574,6 +577,9 @@ const InwardActivity: React.FC = () => {
             if (data.cell.raw === "Converted") {
               data.cell.styles.textColor = [21, 128, 61];
               data.cell.styles.fillColor = [220, 252, 231];
+            } else if (data.cell.raw === "Not converted") {
+              data.cell.styles.textColor = [133, 77, 14];
+              data.cell.styles.fillColor = [254, 249, 195];
             } else {
               data.cell.styles.textColor = [185, 28, 28];
               data.cell.styles.fillColor = [254, 226, 226];
@@ -630,6 +636,7 @@ const InwardActivity: React.FC = () => {
 
     if (col.key === "Trip_Status") {
       const isConverted = row.Trip_Status === "Converted";
+      const isNotConverted = row.Trip_Status === "Not converted";
       return (
         <Chip
           label={row.Trip_Status}
@@ -638,9 +645,10 @@ const InwardActivity: React.FC = () => {
             height: 20,
             fontSize: "0.68rem",
             fontWeight: 700,
-            bgcolor: isConverted ? "#dcfce7" : "#fee2e2",
-            color: isConverted ? "#15803d" : "#b91c1c",
-            border: `1px solid ${isConverted ? "#86efac" : "#fca5a5"}`,
+            bgcolor: isConverted ? "#dcfce7" : isNotConverted ? "#fef9c3" : "#fee2e2",
+            color: isConverted ? "#15803d" : isNotConverted ? "#854d0e" : "#b91c1c",
+            border: `1px solid ${isConverted ? "#86efac" : isNotConverted ? "#fde047" : "#fca5a5"
+              }`,
             "& .MuiChip-label": { px: 0.75 },
           }}
         />
@@ -780,11 +788,10 @@ const InwardActivity: React.FC = () => {
                 Voucher Type:
               </Typography>
               <Chip
-                label={`${
-                  voucherTypeDropdownOptions.find(
-                    (opt) => String(opt.value) === String(selectedVoucherType)
-                  )?.label || selectedVoucherType
-                } (${sortedRows.length})`}
+                label={`${voucherTypeDropdownOptions.find(
+                  (opt) => String(opt.value) === String(selectedVoucherType)
+                )?.label || selectedVoucherType
+                  } (${sortedRows.length})`}
                 size="small"
                 onDelete={() => setSelectedVoucherType("")}
                 sx={{
@@ -843,8 +850,8 @@ const InwardActivity: React.FC = () => {
                             : col.key === "P_Order_Label" ||
                               col.key === "P_Invoices_Label" ||
                               col.key === "Trip_Status"
-                            ? "center"
-                            : "left"
+                              ? "center"
+                              : "left"
                         }
                         sx={{
                           bgcolor: "#1e3a8a",
@@ -954,8 +961,8 @@ const InwardActivity: React.FC = () => {
                               : col.key === "P_Order_Label" ||
                                 col.key === "P_Invoices_Label" ||
                                 col.key === "Trip_Status"
-                              ? "center"
-                              : "left"
+                                ? "center"
+                                : "left"
                           }
                           sx={{
                             px: 0.75,

@@ -243,6 +243,12 @@ const PARENT_REPORT_ALIAS_GROUPS: string[][] = [
     "/stockValue",
     "/stockvalue",
   ],
+  [
+    "PENDING PURCHASE ORDER",
+    "PENDING PURCHASE ORDER REPORT",
+    "/pendingpurchaseorder",
+    "/pendingPurchaseOrder",
+  ],
 ];
 
 // Precompute normalized lookup -> group index

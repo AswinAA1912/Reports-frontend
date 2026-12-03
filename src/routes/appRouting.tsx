@@ -20,6 +20,7 @@ import SalesAnalyticsReportPage from "../reports/GraphicalAnalyticsReport";
 import OnlinePurchaseReportPage from "../reports/Purchase/onlinePurchaseReport";
 import SalesOrderReport from "../reports/Sales/SaleOrderReport";
 import PurchaseOrder from "../reports/Purchase/PurchaseOrderReport";
+import PendingPurchaseOrder from "../reports/Purchase/PendingPurchaseOrderReport";
 import ReportSettings from "../settings/ReportSettings";
 import ReportList from "../settings/ReportList";
 import StockValueReport from "../reports/Stock/stockValueReport";
@@ -97,6 +98,8 @@ const URLSyncHandler: React.FC<{ setActiveCategory: (cat: string) => void }> = (
       "/inwardActivity": "Inward Activity",
       "/inwardactivity": "Inward Activity",
       "/inward-activity": "Inward Activity",
+      "/pendingpurchaseorder": "Pending Purchase Order",
+      "/pendingPurchaseOrder": "Pending Purchase Order",
       "/": "Login",
     };
 
@@ -322,6 +325,26 @@ const AppRouting: React.FC<AppRoutingProps> = ({
                 fullWidth
               >
                 <PurchaseOrder />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/pendingPurchaseOrder"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <PendingPurchaseOrder />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/pendingpurchaseorder"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <PendingPurchaseOrder />
               </AppLayout>
             </RequireAuth>
           }

@@ -260,7 +260,11 @@ const PurchaseOrder: React.FC = () => {
     };
 
     const [tempDateFilter, setTempDateFilter] = useState({
-        from: today,
+        from: currentMonthStart,
+        to: today,
+    });
+    const [drawerDateFilter, setDrawerDateFilter] = useState({
+        from: currentMonthStart,
         to: today,
     });
 
@@ -1022,6 +1026,14 @@ const PurchaseOrder: React.FC = () => {
                             Date: { from: currentMonthStart, to: todayDate },
                             columnFilters: {},
                         });
+                        setTempDateFilter({
+                            from: currentMonthStart,
+                            to: todayDate,
+                        });
+                        setDrawerDateFilter({
+                            from: currentMonthStart,
+                            to: todayDate,
+                        });
 
                         setAbstractGrouping([]);
                         setExpandedGrouping([]);
@@ -1093,17 +1105,41 @@ const PurchaseOrder: React.FC = () => {
             />
             <ReportFilterDrawer
                 open={drawerOpen}
-                onToggle={() => setDrawerOpen(p => !p)}
+                onToggle={() => {
+                    setDrawerOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                            setDrawerDateFilter({
+                                from: filters.Date.from,
+                                to: filters.Date.to,
+                            });
+                        }
+                        return next;
+                    });
+                }}
                 onClose={() => setDrawerOpen(false)}
-                fromDate={filters.Date.from}
-                toDate={filters.Date.to}
+                fromDate={drawerDateFilter.from}
+                toDate={drawerDateFilter.to}
                 onFromDateChange={v =>
-                    setFilters(p => ({ ...p, Date: { ...p.Date, from: v } }))
+                    setDrawerDateFilter(p => ({ ...p, from: v }))
                 }
                 onToDateChange={v =>
-                    setFilters(p => ({ ...p, Date: { ...p.Date, to: v } }))
+                    setDrawerDateFilter(p => ({ ...p, to: v }))
                 }
-                onApply={() => setDrawerOpen(false)}
+                onApply={() => {
+                    setFilters(p => ({
+                        ...p,
+                        Date: {
+                            from: drawerDateFilter.from,
+                            to: drawerDateFilter.to,
+                        },
+                    }));
+                    setTempDateFilter({
+                        from: drawerDateFilter.from,
+                        to: drawerDateFilter.to,
+                    });
+                    setDrawerOpen(false);
+                }}
             />
 
             <AppLayout fullWidth>
@@ -1149,6 +1185,12 @@ const PurchaseOrder: React.FC = () => {
                                             }}
                                             onClick={e => {
                                                 setActiveHeader(c.key);
+                                                if (c.key === "Ledger_Date") {
+                                                    setTempDateFilter({
+                                                        from: filters.Date.from,
+                                                        to: filters.Date.to,
+                                                    });
+                                                }
                                                 setFilterAnchor(e.currentTarget);
                                             }}
                                         >
@@ -1242,6 +1284,10 @@ const PurchaseOrder: React.FC = () => {
                             to: tempDateFilter.to,
                         },
                     }));
+                    setDrawerDateFilter({
+                        from: tempDateFilter.from,
+                        to: tempDateFilter.to,
+                    });
                     setFilterAnchor(null);
                 }}
             />

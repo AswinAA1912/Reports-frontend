@@ -93,6 +93,7 @@ import { OnlineSalesReportService, OnlineSalesReportItemService, onlineSalesRepo
 import { OnlinePurchaseReportService, OnlinePurchaseReportItemService } from "../services/OnlinePurchaseReport.service";
 import { SaleOrderReport, SaleOrderReportItem, PendingSaleOrderReport, PendingSaleOrderItemReport } from "../services/saleOrderReport.service";
 import { PurchaseOrderReport, PurchaseOrderReportItem } from "../services/purchaseOrderReport.service";
+import { PendingPurchaseOrderReportService, PendingPurchaseOrderItemReportService } from "../services/pendingPurchaseOrder.service";
 import { bankboxService } from "../services/bankbox.service";
 import { DayAbstractReportService } from "../services/dayAbstract.service";
 import { StockAbstractReportService } from "../services/dayStockAbstract.service";
@@ -111,7 +112,11 @@ import {
     sumClosingValue as stockValueSumClosingValue,
 } from "../reports/Stock/stockValueReport";
 import { stockValueReportService } from "../services/stockValueRateMaster.service";
-import { ShetSheetReportService, ShetSheetItem } from "../services/ShetSheetReport.service";
+import {
+    ShetSheetReportService,
+    ShetSheetItem,
+} from "../services/ShetSheetReport.service";
+import { lollosColumnsService, LolLosColumn } from "../services/lollosColumns.service";
 import { StockDifferenceService, StockDifferenceItem } from "../services/Stock Difference.service";
 import {
     InwardActivityService,
@@ -124,6 +129,244 @@ const formatINR = (v: number) =>
         style: "currency",
         currency: "INR",
     }).format(v);
+
+/* ================= EXCEL STYLING & PARENT LABEL HELPERS ================= */
+
+const EXCEL_FILL_HEADER = "FFFF00";
+const EXCEL_FILL_GROUP_L1 = "FCD5B4";
+const EXCEL_FILL_GROUP_L2 = "DBEAFE";
+const EXCEL_FILL_GROUP_L3 = "F1F5F9";
+const EXCEL_FILL_TOTAL = "C6E0B4";
+
+const EXCEL_BORDER_THIN = {
+    top: { style: "thin", color: { rgb: "000000" } },
+    bottom: { style: "thin", color: { rgb: "000000" } },
+    left: { style: "thin", color: { rgb: "000000" } },
+    right: { style: "thin", color: { rgb: "000000" } },
+};
+
+const formatDisplayPeriod = (from: string, to: string): string => {
+    const fmt = (d: string) => {
+        if (!d) return "";
+        const parsed = dayjs(d);
+        return parsed.isValid() ? parsed.format("DD.MM.YYYY") : d;
+    };
+    const f = fmt(from);
+    const t = fmt(to);
+    if (!f && !t) return "";
+    if (!f) return t;
+    if (!t || f === t) return f;
+    return `${f} - ${t}`;
+};
+
+export const applyExcelRowHeight = (ws: XLSX.WorkSheet, heightPt: number = 22) => {
+    if (!ws || !ws["!ref"]) return;
+    const range = XLSX.utils.decode_range(ws["!ref"]);
+    const rowsMeta: Array<{ hpt: number }> = [];
+    for (let r = 0; r <= range.e.r; r++) {
+        rowsMeta[r] = { hpt: heightPt };
+    }
+    ws["!rows"] = rowsMeta;
+};
+
+const RATE_MASTER_ADMIN_LABELS: Record<string, string> = {
+    Product_Name: "Product Name",
+    Rate: "List Rate",
+    Min_Rate: "Min Rate",
+    Max_Rate: "Max Rate",
+    COGS: "COGS",
+    GP_Percentage_COGS: "COGS %",
+    Margin: "Margin",
+    Margin_Percentage: "%",
+    Product_Id: "Product Id",
+    Brand: "Brand",
+    Group_ST: "Group ST",
+    Grade_Item_Group: "Grade Item Group",
+    POS_Group: "POS Group",
+    Item_Name_Modified: "Item Name Modified",
+    POS_Item_Name: "POS Item Name",
+};
+
+const SHET_SHEET_LABELS: Record<string, string> = Object.fromEntries(
+    SHET_SHEET_DEFAULT_COLUMNS.map((c) => [c.key, c.label])
+);
+
+const PARENT_REPORT_LABELS_BY_KEY: Record<string, Record<string, string>> = {
+    "/salesreport": {
+        Ledger_Date: "Date",
+        invoice_no: "Invoice",
+        Retailer_Name: "Customer",
+        Item_Count: "Count",
+        itemCount: "Count",
+        Total_Invoice_value: "Amount",
+        Created_on: "Created On",
+        Product_Name: "Product",
+        Bill_Qty: "Quantity",
+        Rate: "Rate",
+    },
+    "/purchasereport": {
+        Ledger_Date: "Date",
+        invoice_no: "Invoice",
+        Retailer_Name: "Customer",
+        Item_Count: "Count",
+        itemCount: "Count",
+        Total_Invoice_value: "Amount",
+        Created_on: "Created On",
+        Product_Name: "Product",
+        Bill_Qty: "Quantity",
+        Rate: "Rate",
+    },
+    "/saleorder": {
+        invoice_no: "Invoice No",
+        Ledger_Date: "Ledger Date",
+        Retailer_Name: "Retailer Name",
+        Product_Name: "Product Name",
+        Bill_Qty: "Bill Qty",
+        Bal_Qty: "Bal Qty",
+        itemCount: "Item Count",
+        Item_Count: "Item Count",
+        Total_Invoice_value: "Total Invoice Value",
+    },
+    "/pendingsaleorder": {
+        invoice_no: "Invoice No",
+        Ledger_Date: "Ledger Date",
+        Retailer_Name: "Retailer Name",
+        Product_Name: "Product Name",
+        Bill_Qty: "Bill Qty",
+        Bal_Qty: "Bal Qty",
+        itemCount: "Item Count",
+        Item_Count: "Item Count",
+        Total_Invoice_value: "Total Invoice Value",
+    },
+    "/purchaseorder": {
+        invoice_no: "Invoice No",
+        Ledger_Date: "Ledger Date",
+        Retailer_Name: "Retailer Name",
+        Product_Name: "Product Name",
+        Bill_Qty: "Bill Qty",
+        Bal_Qty: "Bal Qty",
+        itemCount: "Item Count",
+        Item_Count: "Item Count",
+        Total_Invoice_value: "Total Invoice Value",
+        OrderStatus: "Order Status",
+    },
+    "/pendingpurchaseorder": {
+        invoice_no: "Invoice No",
+        Ledger_Date: "Ledger Date",
+        Retailer_Name: "Retailer Name",
+        Product_Name: "Product Name",
+        Bill_Qty: "Bill Qty",
+        Bal_Qty: "Bal Qty",
+        itemCount: "Item Count",
+        Item_Count: "Item Count",
+        Total_Invoice_value: "Total Invoice Value",
+    },
+    "/stockdifference": Object.fromEntries(
+        INITIAL_STOCK_DIFF_COLUMNS.map((c) => [c.key, c.label])
+    ),
+    "/inwardactivity": Object.fromEntries(
+        INITIAL_INWARD_ACTIVITY_COLUMNS.map((c) => [c.key, c.label])
+    ),
+    "/ratemasteradmin": RATE_MASTER_ADMIN_LABELS,
+    "/shetSheet": SHET_SHEET_LABELS,
+};
+
+const formatHumanColumnLabel = (key: string): string => {
+    const cleaned = String(key || "").replace(/^staff_/, "").trim();
+    if (!cleaned) return "";
+    return cleaned
+        .replace(/_/g, " ")
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+};
+
+const isRawColumnLabel = (key: string, label?: string): boolean => {
+    const l = String(label || "").trim();
+    if (!l) return true;
+    if (l.toLowerCase() === String(key || "").trim().toLowerCase()) return true;
+    if (l.includes("_")) return true;
+    if (/[a-z][A-Z]/.test(l) && !l.includes(" ")) return true;
+    return false;
+};
+
+export const resolveParentColumnLabel = (
+    key: string,
+    rawLabel?: string,
+    reportRoute?: string,
+    lolColumns?: LolLosColumn[]
+): string => {
+    const routeKey = (reportRoute || "").toLowerCase();
+    const routeMap =
+        Object.entries(PARENT_REPORT_LABELS_BY_KEY).find(
+            ([k]) => k.toLowerCase() === routeKey
+        )?.[1] || {};
+
+    // Check lolColumns alias map for Online Sales Report LOL
+    if (Array.isArray(lolColumns) && lolColumns.length > 0) {
+        if (key === "Diff_Percentage") return "% Diff";
+        if (key === "Diff") return "Diff";
+        const matched = lolColumns.find(
+            (c) => c.ColumnName?.toUpperCase() === String(key || "").toUpperCase()
+        );
+        if (matched?.Alias_Name && matched.Alias_Name.trim()) {
+            return matched.Alias_Name.trim();
+        }
+    }
+
+    // Route-specific parent label lookup
+    const matchedKey = Object.keys(routeMap).find(
+        (rk) => rk.toLowerCase() === String(key || "").toLowerCase()
+    );
+    if (matchedKey) {
+        // For ShetSheet and RateMasterAdmin, always prefer exact parent label when rawLabel is raw/case-mismatched
+        if (
+            isRawColumnLabel(key, rawLabel) ||
+            routeKey === "/shetsheet" ||
+            routeKey === "/ratemasteradmin"
+        ) {
+            return routeMap[matchedKey];
+        }
+    }
+
+    if (!isRawColumnLabel(key, rawLabel)) {
+        return String(rawLabel).trim();
+    }
+
+    // Common label fallbacks across reports
+    const commonMap: Record<string, string> = {
+        invoice_no: "Invoice No",
+        Ledger_Date: "Ledger Date",
+        Retailer_Name: "Retailer Name",
+        Product_Name: "Product Name",
+        Bill_Qty: "Bill Qty",
+        Bal_Qty: "Bal Qty",
+        Item_Count: "Item Count",
+        itemCount: "Item Count",
+        Total_Invoice_value: "Total Invoice Value",
+        Created_on: "Created On",
+        Created_By: "Created By",
+        POS_Item_Name: "POS Item Name",
+        List_Rate: "List Rate",
+        Diff_Percentage: "% Diff",
+        OrderStatus: "Order Status",
+    };
+    const commonMatch = Object.keys(commonMap).find(
+        (ck) => ck.toLowerCase() === String(key || "").toLowerCase()
+    );
+    if (commonMatch) return commonMap[commonMatch];
+
+    return formatHumanColumnLabel(key);
+};
+
+const isSummableTableKey = (key: string): boolean => {
+    const k = String(key || "").toLowerCase();
+    if (/(?:rate|min_rate|max_rate|cogs|margin|percent|pct|diff_percentage|_id$|id$|year$|days$|mobile|gst)/.test(k)) {
+        return false;
+    }
+    return /(?:qty|quantity|amount|total|value|count|bags|balance|bal|diff|closing|opening|^in$|^out$)/.test(k);
+};
 
 /* ================= TYPES ================= */
 
@@ -549,12 +792,12 @@ const styleCashBoxWorksheet = (ws: XLSX.WorkSheet) => {
             cell.s.border = borderStyle;
 
             if (R === 0) {
-                cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "FFFFFF" } };
-                cell.s.fill = { fgColor: { rgb: "1E3A8A" } };
+                cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
+                cell.s.fill = { fgColor: { rgb: EXCEL_FILL_HEADER } };
                 cell.s.alignment = { horizontal: "center", vertical: "center" };
             } else if (R === 2) {
-                cell.s.font = { name: "prosans", sz: 10, bold: true, color: { rgb: "FFFFFF" } };
-                cell.s.fill = { fgColor: { rgb: "1E3A8A" } };
+                cell.s.font = { name: "prosans", sz: 10.5, bold: true, color: { rgb: "000000" } };
+                cell.s.fill = { fgColor: { rgb: EXCEL_FILL_HEADER } };
                 cell.s.alignment = { horizontal: "center", vertical: "center" };
             } else {
                 const isDebitOpeningOrClosing = particularsValDebit === "Opening Balance" || particularsValDebit === "Closing Balance";
@@ -563,11 +806,11 @@ const styleCashBoxWorksheet = (ws: XLSX.WorkSheet) => {
                 const isCreditGroupHeader = CASHBOX_CREDIT_GROUPS.some(g => g.label === particularsValCredit);
 
                 if (isDebitOpeningOrClosing || isCreditOpeningOrClosing) {
-                    cell.s.font = { name: "prosans", sz: 10, bold: true, color: { rgb: "B45309" } };
-                    cell.s.fill = { fgColor: { rgb: "EEEEEE" } };
+                    cell.s.font = { name: "prosans", sz: 10.5, bold: true, color: { rgb: "000000" } };
+                    cell.s.fill = { fgColor: { rgb: EXCEL_FILL_TOTAL } };
                 } else if (isDebitGroupHeader || isCreditGroupHeader) {
-                    cell.s.font = { name: "prosans", sz: 10, bold: true, color: { rgb: "1E3A8A" } };
-                    cell.s.fill = { fgColor: { rgb: "E2E8F0" } };
+                    cell.s.font = { name: "prosans", sz: 10.5, bold: true, color: { rgb: "1E3A8A" } };
+                    cell.s.fill = { fgColor: { rgb: EXCEL_FILL_GROUP_L1 } };
                 }
 
                 if (C === 1 || C === 3) {
@@ -754,7 +997,13 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                         }
 
                         if (tRes.data.data.columns) {
-                            templateCols = tRes.data.data.columns.filter((c: any) => c.enabled).sort((a: any, b: any) => a.order - b.order);
+                            templateCols = tRes.data.data.columns
+                                .filter((c: any) => c.enabled)
+                                .sort((a: any, b: any) => a.order - b.order)
+                                .map((c: any) => ({
+                                    ...c,
+                                    label: resolveParentColumnLabel(c.key, c.label, "/ratemasteradmin"),
+                                }));
                             groupingCols = templateCols
                                 .filter((c: any) => c.groupBy && c.groupBy > 0)
                                 .sort((a: any, b: any) => (a.groupBy || 0) - (b.groupBy || 0))
@@ -931,7 +1180,28 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 type: "table",
                 title: `Online Sales Report (${mode})`,
                 rows,
-                templateCols
+                templateCols: templateCols.length > 0
+                    ? templateCols
+                    : (isExp
+                        ? [
+                            { key: "Ledger_Date", label: "Date" },
+                            { key: "invoice_no", label: "Invoice" },
+                            { key: "Retailer_Name", label: "Customer" },
+                            { key: "Product_Name", label: "Product" },
+                            { key: "Bill_Qty", label: "Quantity" },
+                            { key: "Rate", label: "Rate" },
+                            { key: "Total_Invoice_value", label: "Amount" },
+                            { key: "Created_on", label: "Created On" },
+                        ]
+                        : [
+                            { key: "Ledger_Date", label: "Date" },
+                            { key: "invoice_no", label: "Invoice" },
+                            { key: "Retailer_Name", label: "Customer" },
+                            { key: "Item_Count", label: "Count" },
+                            { key: "Total_Invoice_value", label: "Amount" },
+                            { key: "Created_on", label: "Created On" },
+                        ]),
+                reportRoute: "/salesreport",
             };
         }
     },
@@ -943,8 +1213,12 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
         fetchData: async ({ from, to, mode, templateId }) => {
             const isExp = mode === "Expanded";
             const service = isExp ? onlineSalesReportItemLOLService.getReportsItemLOL : onlineSalesReportLOLService.getReportsLOL;
-            const res = await service({ Fromdate: from, Todate: to });
+            const [res, lolRes] = await Promise.all([
+                service({ Fromdate: from, Todate: to }),
+                lollosColumnsService.getLolColumns().catch(() => ({ data: { data: [] as LolLosColumn[] } })),
+            ]);
             const rawRows = res.data?.data || [];
+            const lolColumns: LolLosColumn[] = lolRes.data?.data || [];
 
             let rows = rawRows.map((row: any) => {
                 const r = Number(row.Rate) || 0;
@@ -1081,7 +1355,27 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 type: "table",
                 title: `Online Sales Report LOL (${mode})`,
                 rows,
-                templateCols
+                templateCols: templateCols.length > 0
+                    ? templateCols
+                    : (isExp
+                        ? [
+                            { key: "Ledger_Date", label: resolveParentColumnLabel("Ledger_Date", undefined, "/salesreportlol", lolColumns) },
+                            { key: "invoice_no", label: resolveParentColumnLabel("invoice_no", undefined, "/salesreportlol", lolColumns) },
+                            { key: "Retailer_Name", label: resolveParentColumnLabel("Retailer_Name", undefined, "/salesreportlol", lolColumns) },
+                            { key: "Product_Name", label: resolveParentColumnLabel("Product_Name", undefined, "/salesreportlol", lolColumns) },
+                            { key: "Bill_Qty", label: resolveParentColumnLabel("Bill_Qty", undefined, "/salesreportlol", lolColumns) },
+                            { key: "Rate", label: resolveParentColumnLabel("Rate", undefined, "/salesreportlol", lolColumns) },
+                            { key: "Amount", label: resolveParentColumnLabel("Amount", undefined, "/salesreportlol", lolColumns) },
+                        ]
+                        : [
+                            { key: "Ledger_Date", label: resolveParentColumnLabel("Ledger_Date", undefined, "/salesreportlol", lolColumns) },
+                            { key: "invoice_no", label: resolveParentColumnLabel("invoice_no", undefined, "/salesreportlol", lolColumns) },
+                            { key: "Retailer_Name", label: resolveParentColumnLabel("Retailer_Name", undefined, "/salesreportlol", lolColumns) },
+                            { key: "Item_Count", label: resolveParentColumnLabel("Item_Count", undefined, "/salesreportlol", lolColumns) },
+                            { key: "Total_Invoice_value", label: resolveParentColumnLabel("Total_Invoice_value", undefined, "/salesreportlol", lolColumns) },
+                        ]),
+                reportRoute: "/salesreportlol",
+                lolColumns,
             };
         }
     },
@@ -1112,7 +1406,26 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                 type: "table",
                 title: `Online Purchase Report (${mode})`,
                 rows,
-                templateCols
+                templateCols: templateCols.length > 0
+                    ? templateCols
+                    : (isExp
+                        ? [
+                            { key: "Ledger_Date", label: "Date" },
+                            { key: "invoice_no", label: "Invoice" },
+                            { key: "Retailer_Name", label: "Customer" },
+                            { key: "Product_Name", label: "Product" },
+                            { key: "Bill_Qty", label: "Quantity" },
+                            { key: "Rate", label: "Rate" },
+                            { key: "Total_Invoice_value", label: "Amount" },
+                        ]
+                        : [
+                            { key: "Ledger_Date", label: "Date" },
+                            { key: "invoice_no", label: "Invoice" },
+                            { key: "Retailer_Name", label: "Customer" },
+                            { key: "Item_Count", label: "Count" },
+                            { key: "Total_Invoice_value", label: "Amount" },
+                        ]),
+                reportRoute: "/purchasereport",
             };
         }
     },
@@ -1231,6 +1544,68 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
             const res = await service({ Fromdate: from, Todate: to });
             const rows = res.data?.data?.data || res.data?.data || [];
             return { type: "table", title: `Purchase Order Report (${mode})`, rows: Array.isArray(rows) ? rows : [] };
+        }
+    },
+
+    // 12B. PENDING PURCHASE ORDER
+    "/pendingpurchaseorder": {
+        modes: ["Abstract", "Expanded"],
+        exportTypes: ["Standard"],
+        fetchData: async ({ to, mode, templateId }) => {
+            const isExp = mode === "Expanded";
+            const service = isExp
+                ? PendingPurchaseOrderItemReportService.getPendingPurchaseOrderItem
+                : PendingPurchaseOrderReportService.getPendingPurchaseOrder;
+            const res = await service({ Todate: to });
+            const rawPayload = res.data?.data as any;
+            const rows = Array.isArray(rawPayload?.data)
+                ? rawPayload.data
+                : Array.isArray(rawPayload)
+                ? rawPayload
+                : [];
+
+            let templateCols: any[] = [];
+            if (templateId && templateId !== "default") {
+                try {
+                    const tRes = await SettingsService.getReportEditData({
+                        reportId: Number(templateId),
+                        typeId: isExp ? 2 : 1,
+                    });
+                    if (tRes.data?.success && tRes.data.data?.columns) {
+                        templateCols = tRes.data.data.columns
+                            .filter((c: any) => c.enabled)
+                            .sort((a: any, b: any) => a.order - b.order);
+                    }
+                } catch (e) {
+                    console.warn(e);
+                }
+            }
+
+            return {
+                type: "table",
+                title: `Pending Purchase Order (${mode})`,
+                rows,
+                templateCols: templateCols.length > 0
+                    ? templateCols
+                    : (isExp
+                        ? [
+                            { key: "invoice_no", label: "Invoice No" },
+                            { key: "Ledger_Date", label: "Ledger Date" },
+                            { key: "Product_Name", label: "Product Name" },
+                            { key: "Bill_Qty", label: "Bill Qty" },
+                            { key: "Rate", label: "Rate" },
+                            { key: "Amount", label: "Amount" },
+                            { key: "Retailer_Name", label: "Retailer Name" },
+                        ]
+                        : [
+                            { key: "invoice_no", label: "Invoice No" },
+                            { key: "Ledger_Date", label: "Ledger Date" },
+                            { key: "Retailer_Name", label: "Retailer Name" },
+                            { key: "Item_Count", label: "Item Count" },
+                            { key: "Total_Invoice_value", label: "Total Invoice Value" },
+                        ]),
+                reportRoute: "/pendingpurchaseorder",
+            };
         }
     },
 
@@ -1568,9 +1943,13 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
             const activeItems = filterActiveShetSheetItems(rawItems);
 
             // Fallback default columns dynamically matching ShetSheetReport.tsx
-            const activeCols = templateCols.length > 0
+            const rawActiveCols = templateCols.length > 0
                 ? templateCols
                 : SHET_SHEET_DEFAULT_COLUMNS.filter((c) => c.enabled);
+            const activeCols = rawActiveCols.map((c: any) => ({
+                ...c,
+                label: resolveParentColumnLabel(c.key, c.label, "/shetSheet"),
+            }));
 
             const isDetailedStock = activeCols.some((c: any) =>
                 ["Product_Name", "Bill_Qty", "Act_Qty", "billedRate", "itemRate", "UOM"].includes(c.key)
@@ -1963,7 +2342,8 @@ const BatchExportScreen: React.FC = () => {
                                                     type: "table",
                                                     title: `${name} (${mode})`,
                                                     rows,
-                                                    templateCols
+                                                    templateCols,
+                                                    reportRoute: path,
                                                 };
                                             }
                                         }
@@ -1989,6 +2369,7 @@ const BatchExportScreen: React.FC = () => {
                     "/saleorder": "Sale Order Report",
                     "/pendingsaleorder": "Pending Sale Order",
                     "/purchaseorder": "Purchase Order Report",
+                    "/pendingpurchaseorder": "Pending Purchase Order",
                     "/bankabstract": "Bank Abstract Report",
                     "/dayabstract": "Day Abstract Report",
                     "/stockabstract": "Stock Abstract Report",
@@ -2354,28 +2735,31 @@ const BatchExportScreen: React.FC = () => {
                                 ? formatDisplayDate(toDate)
                                 : `${formatDisplayDate(fromDate)} - ${formatDisplayDate(toDate)}`;
 
-                            const borderAll = {
-                                top: { style: "thin", color: { rgb: "000000" } },
-                                bottom: { style: "thin", color: { rgb: "000000" } },
-                                left: { style: "thin", color: { rgb: "000000" } },
-                                right: { style: "thin", color: { rgb: "000000" } }
-                            };
+                            const borderAll = EXCEL_BORDER_THIN;
                             const headerStyle = {
                                 font: { bold: true, sz: 12, name: "prosans", color: { rgb: "000000" } },
-                                fill: { fgColor: { rgb: "FFFF00" } },
+                                fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
                                 alignment: { horizontal: "center", vertical: "center" },
                                 border: borderAll
                             };
                             const colHeaderStyle = {
                                 font: { bold: true, sz: 12, name: "prosans", color: { rgb: "000000" } },
-                                fill: { fgColor: { rgb: "FFFF00" } },
+                                fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
                                 alignment: { horizontal: "center", vertical: "center" },
                                 border: borderAll
                             };
                             const groupStyle = {
-                                font: { bold: true, sz: 11, name: "prosans", color: { rgb: "000000" } },
+                                font: { bold: true, sz: 11, name: "prosans", color: { rgb: "FF0000" } },
+                                fill: { fgColor: { rgb: EXCEL_FILL_GROUP_L1 } },
                                 alignment: { horizontal: "left", vertical: "center" },
                                 border: borderAll
+                            };
+                            const groupAmountStyle = {
+                                font: { bold: true, sz: 11, name: "prosans", color: { rgb: "FF0000" } },
+                                fill: { fgColor: { rgb: EXCEL_FILL_GROUP_L1 } },
+                                alignment: { horizontal: "right", vertical: "center" },
+                                border: borderAll,
+                                numFmt: "#,##0.00"
                             };
                             const subGroupStyle = {
                                 font: { sz: 11, name: "prosans", color: { rgb: "000000" } },
@@ -2388,16 +2772,15 @@ const BatchExportScreen: React.FC = () => {
                                 border: borderAll,
                                 numFmt: "#,##0.00"
                             };
-                            const blankBorderedCell = { border: borderAll };
                             const footerTitleStyle = {
                                 font: { bold: true, sz: 12, name: "prosans", color: { rgb: "000000" } },
-                                fill: { fgColor: { rgb: "FFFF00" } },
+                                fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
                                 alignment: { horizontal: "center", vertical: "center" },
                                 border: borderAll
                             };
                             const footerAmountStyle = {
-                                font: { bold: true, sz: 12, name: "prosans", color: { rgb: "000000" } },
-                                fill: { fgColor: { rgb: "FFFF00" } },
+                                font: { bold: true, sz: 12, name: "prosans", color: { rgb: "FF0000" } },
+                                fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
                                 alignment: { horizontal: "right", vertical: "center" },
                                 border: borderAll,
                                 numFmt: "#,##0.00"
@@ -2412,7 +2795,14 @@ const BatchExportScreen: React.FC = () => {
 
                             let grandTotal = 0;
                             sectionData.groups.forEach((group: any) => {
-                                rows.push([{ v: group.name.toUpperCase(), s: groupStyle }, { v: "", s: blankBorderedCell }]);
+                                const groupTotal = (group.subGroups || []).reduce(
+                                    (sum: number, sub: any) => sum + Number(sub.balance || 0),
+                                    0
+                                );
+                                rows.push([
+                                    { v: group.name.toUpperCase(), s: groupStyle },
+                                    { v: groupTotal, t: "n", s: groupAmountStyle }
+                                ]);
                                 (group.subGroups || []).forEach((sub: any) => {
                                     const amt = Number(sub.balance || 0);
                                     grandTotal += amt;
@@ -2434,30 +2824,80 @@ const BatchExportScreen: React.FC = () => {
                                 { s: { r: 1, c: 0 }, e: { r: 1, c: 1 } }
                             ];
                             ws["!cols"] = [{ wch: 45 }, { wch: 20 }];
-                            ws["!rows"] = [{ hpt: 24 }, { hpt: 20 }, { hpt: 20 }];
 
                             const sheetName = `${mode}_Expenses`.substring(0, 31);
                             XLSX.utils.book_append_sheet(wb, ws, sheetName);
                         } else {
-                            // Normal Flat Detailed List
-                            const flatRows: any[] = [];
+                            // Normal Flat Detailed List with highlighted header, subheader & total
+                            const exportAoa: any[][] = [];
+                            const headers = ["Group", "Sub Group", "Date", "Invoice No", "Voucher", "Debit", "Credit", "Remarks"];
+                            exportAoa.push([fullReportTitle]);
+                            exportAoa.push([formatDisplayPeriod(fromDate, toDate)]);
+                            exportAoa.push(headers);
+
+                            let totalDebit = 0;
+                            let totalCredit = 0;
+                            const detailRows: any[][] = [];
                             sectionData.groups.forEach((g: any) => {
                                 (g.subGroups || []).forEach((sg: any) => {
                                     (sg.ledgers || []).forEach((l: any) => {
-                                        flatRows.push({
-                                            Group: g.name,
-                                            SubGroup: sg.name,
-                                            Date: l.payment_date ? dayjs(l.payment_date).format("DD-MM-YYYY") : "",
-                                            InvoiceNo: l.payment_invoice_no || "",
-                                            Voucher: l.voucher_name || "",
-                                            Debit: l.entryType === "DR" ? l.amount : 0,
-                                            Credit: l.entryType === "CR" ? l.amount : 0,
-                                            Remarks: l.remarks || ""
-                                        });
+                                        const dr = l.entryType === "DR" ? Number(l.amount || 0) : 0;
+                                        const cr = l.entryType === "CR" ? Number(l.amount || 0) : 0;
+                                        totalDebit += dr;
+                                        totalCredit += cr;
+                                        detailRows.push([
+                                            g.name,
+                                            sg.name,
+                                            l.payment_date ? dayjs(l.payment_date).format("DD-MM-YYYY") : "",
+                                            l.payment_invoice_no || "",
+                                            l.voucher_name || "",
+                                            dr,
+                                            cr,
+                                            l.remarks || "",
+                                        ]);
                                     });
                                 });
                             });
-                            const ws = XLSX.utils.json_to_sheet(flatRows.length ? flatRows : [{ Message: "No records" }]);
+
+                            exportAoa.push(["Total", "", "", "", "", Number(totalDebit.toFixed(2)), Number(totalCredit.toFixed(2)), ""]);
+                            detailRows.forEach((r) => exportAoa.push(r));
+
+                            const ws = XLSX.utils.aoa_to_sheet(exportAoa);
+                            ws["!merges"] = [
+                                { s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } },
+                                { s: { r: 1, c: 0 }, e: { r: 1, c: headers.length - 1 } },
+                            ];
+                            const range = XLSX.utils.decode_range(ws["!ref"] || "A1:H1");
+                            for (let R = range.s.r; R <= range.e.r; ++R) {
+                                for (let C = range.s.c; C <= range.e.c; ++C) {
+                                    const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+                                    if (!cell) continue;
+                                    if (R <= 2) {
+                                        cell.s = {
+                                            fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
+                                            font: { name: "prosans", sz: R === 0 ? 12 : 11, bold: true, color: { rgb: "000000" } },
+                                            alignment: { horizontal: "center", vertical: "center" },
+                                            border: EXCEL_BORDER_THIN,
+                                        };
+                                    } else if (R === 3) {
+                                        cell.s = {
+                                            fill: { fgColor: { rgb: EXCEL_FILL_TOTAL } },
+                                            font: { name: "prosans", sz: 11, bold: true, color: { rgb: "000000" } },
+                                            alignment: { horizontal: C === 5 || C === 6 ? "right" : "left", vertical: "center" },
+                                            border: EXCEL_BORDER_THIN,
+                                        };
+                                        if (typeof cell.v === "number") cell.s.numFmt = "#,##0.00";
+                                    } else {
+                                        cell.s = {
+                                            font: { name: "prosans", sz: 10.5, color: { rgb: "000000" } },
+                                            alignment: { horizontal: C === 5 || C === 6 ? "right" : C === 2 ? "center" : "left", vertical: "center" },
+                                            border: EXCEL_BORDER_THIN,
+                                        };
+                                        if (typeof cell.v === "number") cell.s.numFmt = "#,##0.00";
+                                    }
+                                }
+                            }
+                            ws["!cols"] = [{ wch: 24 }, { wch: 28 }, { wch: 13 }, { wch: 18 }, { wch: 18 }, { wch: 15 }, { wch: 15 }, { wch: 24 }];
                             const sheetName = `${mode}_Exp_Normal`.substring(0, 31);
                             XLSX.utils.book_append_sheet(wb, ws, sheetName);
                         }
@@ -2469,11 +2909,11 @@ const BatchExportScreen: React.FC = () => {
                         const groupingCols = data.groupingCols || [];
                         const aggMode: Record<string, "sum" | "avg"> = data.aggregationMode || {};
 
-                        // Enabled columns projection
-                        const enabledCols = templateCols.length > 0
+                        // Enabled columns projection with exact parent labels
+                        const rawEnabledCols = templateCols.length > 0
                             ? templateCols
                             : [
-                                { key: "Product_Name", label: "Product" },
+                                { key: "Product_Name", label: "Product Name" },
                                 { key: "Min_Rate", label: "Min Rate", isNumeric: true },
                                 { key: "Rate", label: "List Rate", isNumeric: true },
                                 { key: "Margin", label: "Margin", isNumeric: true },
@@ -2482,13 +2922,21 @@ const BatchExportScreen: React.FC = () => {
                                 { key: "GP_Percentage_COGS", label: "COGS %", isNumeric: true },
                                 { key: "Max_Rate", label: "Max Rate", isNumeric: true }
                             ];
+                        const enabledCols = rawEnabledCols.map((c: any) => ({
+                            ...c,
+                            label: resolveParentColumnLabel(c.key, c.label, "/ratemasteradmin"),
+                        }));
 
                         const exportAoa: any[][] = [];
+                        const colCount = enabledCols.length + 1;
+                        exportAoa.push([fullReportTitle]);
+                        exportAoa.push([formatDisplayPeriod(fromDate, toDate)]);
                         const headerRow = ["S.No", ...enabledCols.map((c: any) => c.label)];
                         exportAoa.push(headerRow);
 
                         let serial = 1;
-                        if (groupingCols.length > 0) {
+                        const isGroupedSummary = groupingCols.length > 0;
+                        if (isGroupedSummary) {
                             // Group by first grouping col - output only grouped summary rows
                             const grpKey = groupingCols[0];
                             const groupMap = new Map<string, any[]>();
@@ -2533,15 +2981,12 @@ const BatchExportScreen: React.FC = () => {
 
                         const ws = XLSX.utils.aoa_to_sheet(exportAoa.length ? exportAoa : [["No records found"]]);
 
-                        // Apply yellow header box styling matching user reference photo
                         if (exportAoa.length > 0) {
+                            ws["!merges"] = [
+                                { s: { r: 0, c: 0 }, e: { r: 0, c: colCount - 1 } },
+                                { s: { r: 1, c: 0 }, e: { r: 1, c: colCount - 1 } },
+                            ];
                             const range = XLSX.utils.decode_range(ws["!ref"] || "A1:A1");
-                            const borderAll = {
-                                top: { style: "thin", color: { rgb: "000000" } },
-                                bottom: { style: "thin", color: { rgb: "000000" } },
-                                left: { style: "thin", color: { rgb: "000000" } },
-                                right: { style: "thin", color: { rgb: "000000" } }
-                            };
 
                             for (let R = range.s.r; R <= range.e.r; ++R) {
                                 for (let C = range.s.c; C <= range.e.c; ++C) {
@@ -2549,12 +2994,23 @@ const BatchExportScreen: React.FC = () => {
                                     const cell = ws[cellRef];
                                     if (!cell) continue;
 
-                                    if (R === 0) {
+                                    if (R <= 2) {
                                         cell.s = {
-                                            fill: { fgColor: { rgb: "FFFF00" } },
-                                            font: { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } },
-                                            alignment: { horizontal: C === 0 ? "center" : "center", vertical: "center" },
-                                            border: borderAll
+                                            fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
+                                            font: { name: "prosans", sz: R === 0 ? 12 : 11, bold: true, color: { rgb: "000000" } },
+                                            alignment: { horizontal: "center", vertical: "center" },
+                                            border: EXCEL_BORDER_THIN
+                                        };
+                                    } else if (isGroupedSummary) {
+                                        const isNumeric = typeof cell.v === "number";
+                                        cell.s = {
+                                            fill: { fgColor: { rgb: EXCEL_FILL_GROUP_L1 } },
+                                            font: { name: "prosans", sz: 11, bold: C === 1, color: { rgb: C === 1 ? "1E3A8A" : "000000" } },
+                                            alignment: {
+                                                horizontal: C === 0 ? "center" : isNumeric ? "right" : "left",
+                                                vertical: "center"
+                                            },
+                                            border: EXCEL_BORDER_THIN
                                         };
                                     } else {
                                         const isNumeric = typeof cell.v === "number";
@@ -2564,7 +3020,7 @@ const BatchExportScreen: React.FC = () => {
                                                 horizontal: C === 0 ? "center" : isNumeric ? "right" : "left",
                                                 vertical: "center"
                                             },
-                                            border: borderAll
+                                            border: EXCEL_BORDER_THIN
                                         };
                                     }
                                 }
@@ -2594,11 +3050,17 @@ const BatchExportScreen: React.FC = () => {
                             groupMap.get(grp)!.push(r);
                         });
 
-                        const exportRows: any[] = [];
+                        const exportAoa: any[][] = [];
+                        exportAoa.push([fullReportTitle]);
+                        exportAoa.push([formatDisplayPeriod(fromDate, toDate)]);
+                        exportAoa.push(["S.No", "Account Name", "Invoice Date", "Invoice No", "Recievable", "Payable"]);
+
+                        const groupRowIndices = new Set<number>();
                         let totalDebit = 0;
                         let totalCredit = 0;
                         let sNo = 1;
 
+                        const bodyAoa: any[][] = [];
                         groupMap.forEach((items, grpName) => {
                             let subDeb = 0;
                             let subCred = 0;
@@ -2609,38 +3071,70 @@ const BatchExportScreen: React.FC = () => {
                             totalDebit += subDeb;
                             totalCredit += subCred;
 
-                            exportRows.push({
-                                "S.No": "",
-                                "Account Name": grpName,
-                                "Invoice Date": "",
-                                "Invoice No": "",
-                                "Recievable": subDeb !== 0 ? subDeb : "",
-                                "Payable": subCred !== 0 ? subCred : ""
-                            });
+                            groupRowIndices.add(4 + bodyAoa.length);
+                            bodyAoa.push(["", grpName, "", "", subDeb !== 0 ? subDeb : "", subCred !== 0 ? subCred : ""]);
 
                             items.forEach((it: any) => {
-                                exportRows.push({
-                                    "S.No": sNo++,
-                                    "Account Name": it.Account_name || "",
-                                    "Invoice Date": it.invoice_date ? dayjs(it.invoice_date).format("DD/MM/YYYY") : "",
-                                    "Invoice No": it.invoice_no || "",
-                                    "Recievable": it.Debit_Amount || 0,
-                                    "Payable": it.Credit_Amount || 0
-                                });
+                                bodyAoa.push([
+                                    sNo++,
+                                    it.Account_name || "",
+                                    it.invoice_date ? dayjs(it.invoice_date).format("DD/MM/YYYY") : "",
+                                    it.invoice_no || "",
+                                    it.Debit_Amount || 0,
+                                    it.Credit_Amount || 0
+                                ]);
                             });
                         });
 
                         const bal = data.isReceivable ? totalDebit - totalCredit : totalCredit - totalDebit;
-                        exportRows.push({
-                            "S.No": "",
-                            "Account Name": `Grand Total (Bal: ${formatINR(bal)})`,
-                            "Invoice Date": "",
-                            "Invoice No": "",
-                            "Recievable": totalDebit,
-                            "Payable": totalCredit
-                        });
+                        exportAoa.push(["", `Grand Total (Bal: ${formatINR(bal)})`, "", "", totalDebit, totalCredit]);
+                        bodyAoa.forEach((r) => exportAoa.push(r));
 
-                        const ws = XLSX.utils.json_to_sheet(exportRows.length ? exportRows : [{ Message: "No records" }]);
+                        const ws = XLSX.utils.aoa_to_sheet(exportAoa);
+                        ws["!merges"] = [
+                            { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } },
+                            { s: { r: 1, c: 0 }, e: { r: 1, c: 5 } },
+                        ];
+                        const range = XLSX.utils.decode_range(ws["!ref"] || "A1:F1");
+                        for (let R = range.s.r; R <= range.e.r; ++R) {
+                            const isGrp = groupRowIndices.has(R);
+                            for (let C = range.s.c; C <= range.e.c; ++C) {
+                                const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+                                if (!cell) continue;
+                                if (R <= 2) {
+                                    cell.s = {
+                                        fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
+                                        font: { name: "prosans", sz: R === 0 ? 12 : 11, bold: true, color: { rgb: "000000" } },
+                                        alignment: { horizontal: "center", vertical: "center" },
+                                        border: EXCEL_BORDER_THIN,
+                                    };
+                                } else if (R === 3) {
+                                    cell.s = {
+                                        fill: { fgColor: { rgb: EXCEL_FILL_TOTAL } },
+                                        font: { name: "prosans", sz: 11.5, bold: true, color: { rgb: "000000" } },
+                                        alignment: { horizontal: C >= 4 ? "right" : "left", vertical: "center" },
+                                        border: EXCEL_BORDER_THIN,
+                                    };
+                                    if (typeof cell.v === "number") cell.s.numFmt = "#,##0.00";
+                                } else if (isGrp) {
+                                    cell.s = {
+                                        fill: { fgColor: { rgb: EXCEL_FILL_GROUP_L1 } },
+                                        font: { name: "prosans", sz: 11, bold: true, color: { rgb: "000000" } },
+                                        alignment: { horizontal: C >= 4 ? "right" : "left", vertical: "center" },
+                                        border: EXCEL_BORDER_THIN,
+                                    };
+                                    if (typeof cell.v === "number") cell.s.numFmt = "#,##0.00";
+                                } else {
+                                    cell.s = {
+                                        font: { name: "prosans", sz: 10.5, color: { rgb: "000000" } },
+                                        alignment: { horizontal: C === 0 || C === 2 ? "center" : C >= 4 ? "right" : "left", vertical: "center" },
+                                        border: EXCEL_BORDER_THIN,
+                                    };
+                                    if (typeof cell.v === "number") cell.s.numFmt = "#,##0.00";
+                                }
+                            }
+                        }
+                        ws["!cols"] = [{ wch: 7 }, { wch: 36 }, { wch: 14 }, { wch: 18 }, { wch: 16 }, { wch: 16 }];
                         const safeTitle = (data.isReceivable ? "Debtors_Receivable" : "Creditors_Payable").substring(0, 31);
                         XLSX.utils.book_append_sheet(wb, ws, safeTitle);
                     }
@@ -2696,7 +3190,48 @@ const BatchExportScreen: React.FC = () => {
                     else if (data.type === "cashboxExpanded") {
                         const detailedData = data.detailedData;
                         const rows = detailedData?.Data || [];
-                        const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Message: "No records" }]);
+                        const keys = rows.length ? Object.keys(rows[0]).slice(0, 15) : [];
+                        const exportAoa: any[][] = [];
+                        const headers = keys.length ? ["S.No", ...keys.map((k) => resolveParentColumnLabel(k))] : ["Message"];
+                        exportAoa.push([fullReportTitle]);
+                        exportAoa.push([formatDisplayPeriod(fromDate, toDate)]);
+                        exportAoa.push(headers);
+                        if (rows.length) {
+                            rows.forEach((r: any, idx: number) => {
+                                exportAoa.push([idx + 1, ...keys.map((k) => formatExportCellValue(r[k], k, r, false))]);
+                            });
+                        } else {
+                            exportAoa.push(["No records"]);
+                        }
+                        const ws = XLSX.utils.aoa_to_sheet(exportAoa);
+                        if (headers.length > 1) {
+                            ws["!merges"] = [
+                                { s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } },
+                                { s: { r: 1, c: 0 }, e: { r: 1, c: headers.length - 1 } },
+                            ];
+                        }
+                        const range = XLSX.utils.decode_range(ws["!ref"] || "A1:A1");
+                        for (let R = range.s.r; R <= range.e.r; ++R) {
+                            for (let C = range.s.c; C <= range.e.c; ++C) {
+                                const cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+                                if (!cell) continue;
+                                if (R <= 2) {
+                                    cell.s = {
+                                        fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
+                                        font: { name: "prosans", sz: R === 0 ? 12 : 11, bold: true, color: { rgb: "000000" } },
+                                        alignment: { horizontal: "center", vertical: "center" },
+                                        border: EXCEL_BORDER_THIN,
+                                    };
+                                } else {
+                                    const isNumeric = typeof cell.v === "number";
+                                    cell.s = {
+                                        font: { name: "prosans", sz: 10.5, color: { rgb: "000000" } },
+                                        alignment: { horizontal: C === 0 ? "center" : isNumeric ? "right" : "left", vertical: "center" },
+                                        border: EXCEL_BORDER_THIN,
+                                    };
+                                }
+                            }
+                        }
                         XLSX.utils.book_append_sheet(wb, ws, "Cash_Box_Expanded".substring(0, 31));
                     }
                     // 6. OUTSTANDING MANAGEMENT
@@ -2742,23 +3277,23 @@ const BatchExportScreen: React.FC = () => {
                                 };
 
                                 if (R === 0) {
-                                    cell.s.fill = { fgColor: { rgb: "FFFF00" } };
+                                    cell.s.fill = { fgColor: { rgb: EXCEL_FILL_HEADER } };
                                     cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
                                     cell.s.alignment = { horizontal: "center", vertical: "center" };
                                 } else if (R === 1) {
-                                    cell.s.fill = { fgColor: { rgb: "FFFF00" } };
+                                    cell.s.fill = { fgColor: { rgb: EXCEL_FILL_HEADER } };
                                     cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
                                     cell.s.alignment = { horizontal: C === 0 ? "left" : "center", vertical: "center" };
                                 } else if (R === 2) {
-                                    cell.s.fill = { fgColor: { rgb: "EFF6FF" } };
-                                    cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "1E3A8A" } };
-                                    cell.s.alignment = { horizontal: C === 0 ? "left" : "right" };
+                                    cell.s.fill = { fgColor: { rgb: EXCEL_FILL_TOTAL } };
+                                    cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
+                                    cell.s.alignment = { horizontal: C === 0 ? "left" : "right", vertical: "center" };
                                 } else {
                                     const rowData = flattenedRows[R - 3];
                                     if (rowData && rowData.__group) {
-                                        cell.s.fill = { fgColor: { rgb: "F1F5F9" } };
-                                        cell.s.font = { name: "prosans", sz: 11, bold: true, color: { rgb: "0F172A" } };
-                                        cell.s.alignment = { horizontal: C === 0 ? "left" : "right" };
+                                        cell.s.fill = { fgColor: { rgb: EXCEL_FILL_GROUP_L1 } };
+                                        cell.s.font = { name: "prosans", sz: 11, bold: true, color: { rgb: "000000" } };
+                                        cell.s.alignment = { horizontal: C === 0 ? "left" : "right", vertical: "center" };
                                     } else {
                                         if (C === 1) cell.s.alignment = { horizontal: "center" };
                                         if (C === 2) cell.s.alignment = { horizontal: "right" };
@@ -2826,20 +3361,26 @@ const BatchExportScreen: React.FC = () => {
                                 };
 
                                 if (R === 0) {
-                                    cell.s.fill = { fgColor: { rgb: "FFFF00" } };
+                                    cell.s.fill = { fgColor: { rgb: EXCEL_FILL_HEADER } };
                                     cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
                                     cell.s.alignment = { horizontal: "center", vertical: "center" };
                                 } else if (R === 1) {
-                                    cell.s.fill = { fgColor: { rgb: "FFFF00" } };
+                                    const colCfg = C >= 1 ? activeCols[C - 1] : null;
+                                    cell.s.fill = { fgColor: { rgb: EXCEL_FILL_HEADER } };
                                     cell.s.font = { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } };
-                                    cell.s.alignment = { horizontal: C === 0 || C === 3 ? "center" : "left", vertical: "center" };
+                                    cell.s.alignment = { horizontal: C === 0 || colCfg?.key === "Bags" ? "center" : "left", vertical: "center" };
                                 } else if (R === currentGroupRow) {
-                                    cell.s.fill = { fgColor: { rgb: "DBEAFE" } };
+                                    cell.s.fill = { fgColor: { rgb: EXCEL_FILL_GROUP_L2 } };
                                     cell.s.font = { name: "prosans", sz: 11, bold: true, color: { rgb: "1E3A8A" } };
                                     cell.s.alignment = { horizontal: "left", vertical: "center" };
                                 } else {
-                                    if (C === 0 || C === 1) {
-                                        cell.s.alignment = { horizontal: "center" };
+                                    const colCfg = C >= 1 ? activeCols[C - 1] : null;
+                                    if (colCfg?.key === "Bags") {
+                                        // Bags column: bold alone, no background fill color
+                                        cell.s.font = { name: "prosans", sz: 11, bold: true, color: { rgb: "000000" } };
+                                        cell.s.alignment = { horizontal: "center", vertical: "center" };
+                                    } else if (C === 0 || C === 1) {
+                                        cell.s.alignment = { horizontal: "center", vertical: "center" };
                                     }
                                 }
                             }
@@ -2866,9 +3407,31 @@ const BatchExportScreen: React.FC = () => {
                         const activeCols: any[] = data.activeCols || [];
                         const groupedData: any[] = data.groupedData || [];
 
-                        const headers = ["S.No", "Stock Group", ...activeCols.map((c: any) => c.label)];
+                        const headers = ["S.No", "Stock Group", ...activeCols.map((c: any) => resolveParentColumnLabel(c.key, c.label, "/stockdifference"))];
                         const exportAoa: any[][] = [];
+                        exportAoa.push([fullReportTitle]);
+                        exportAoa.push([formatDisplayPeriod(fromDate, toDate)]);
                         exportAoa.push(headers);
+
+                        // Grand Total row right under headers
+                        const totalRow: any[] = ["", "Total"];
+                        activeCols.forEach((c: any) => {
+                            if (/(?:System_Qty|Actual_Qty|Difference_Qty)/i.test(c.key)) {
+                                const grandSum = groupedData.reduce(
+                                    (acc: number, grp: any) =>
+                                        acc +
+                                        (grp.rows || []).reduce(
+                                            (s: number, r: any) => s + Number(r[c.key] || 0),
+                                            0
+                                        ),
+                                    0
+                                );
+                                totalRow.push(Number(grandSum.toFixed(1)));
+                            } else {
+                                totalRow.push("");
+                            }
+                        });
+                        exportAoa.push(totalRow);
 
                         let serial = 1;
                         const groupRowIndices: number[] = [];
@@ -2890,7 +3453,7 @@ const BatchExportScreen: React.FC = () => {
                                     );
                                     groupRow.push(Number(sum.toFixed(1)));
                                 } else {
-                                    groupRow.push(grp.rows.length);
+                                    groupRow.push("");
                                 }
                             });
                             exportAoa.push(groupRow);
@@ -2907,16 +3470,15 @@ const BatchExportScreen: React.FC = () => {
                         const ws = XLSX.utils.aoa_to_sheet(exportAoa.length ? exportAoa : [["No records found"]]);
 
                         if (exportAoa.length > 0) {
+                            ws["!merges"] = [
+                                { s: { r: 0, c: 0 }, e: { r: 0, c: headers.length - 1 } },
+                                { s: { r: 1, c: 0 }, e: { r: 1, c: headers.length - 1 } },
+                            ];
                             const range = XLSX.utils.decode_range(ws["!ref"] || "A1:A1");
-                            const borderAll = {
-                                top: { style: "thin", color: { rgb: "CBD5E1" } },
-                                bottom: { style: "thin", color: { rgb: "CBD5E1" } },
-                                left: { style: "thin", color: { rgb: "CBD5E1" } },
-                                right: { style: "thin", color: { rgb: "CBD5E1" } },
-                            };
 
                             for (let R = range.s.r; R <= range.e.r; ++R) {
-                                const isHeader = R === 0;
+                                const isBannerOrHeader = R <= 2;
+                                const isTotal = R === 3;
                                 const isGroup = groupRowIndices.includes(R);
 
                                 for (let C = range.s.c; C <= range.e.c; ++C) {
@@ -2924,19 +3486,26 @@ const BatchExportScreen: React.FC = () => {
                                     const cell = ws[cellRef];
                                     if (!cell) continue;
 
-                                    if (isHeader) {
+                                    if (isBannerOrHeader) {
                                         cell.s = {
-                                            fill: { fgColor: { rgb: "FFFF00" } },
-                                            font: { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } },
-                                            alignment: { horizontal: C === 0 ? "center" : "left", vertical: "center" },
-                                            border: borderAll,
+                                            fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
+                                            font: { name: "prosans", sz: R === 0 ? 12 : 11, bold: true, color: { rgb: "000000" } },
+                                            alignment: { horizontal: R < 2 || C === 0 ? "center" : "left", vertical: "center" },
+                                            border: EXCEL_BORDER_THIN,
+                                        };
+                                    } else if (isTotal) {
+                                        cell.s = {
+                                            fill: { fgColor: { rgb: EXCEL_FILL_TOTAL } },
+                                            font: { name: "prosans", sz: 11.5, bold: true, color: { rgb: "000000" } },
+                                            alignment: { horizontal: C === 0 ? "center" : typeof cell.v === "number" ? "right" : "left", vertical: "center" },
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                     } else if (isGroup) {
                                         cell.s = {
-                                            fill: { fgColor: { rgb: "F1F5F9" } },
+                                            fill: { fgColor: { rgb: EXCEL_FILL_GROUP_L1 } },
                                             font: { name: "prosans", sz: 11, bold: true, color: { rgb: "1E3A8A" } },
                                             alignment: { horizontal: C === 0 ? "center" : typeof cell.v === "number" ? "right" : "left", vertical: "center" },
-                                            border: borderAll,
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                     } else {
                                         const isNumeric = typeof cell.v === "number";
@@ -2946,7 +3515,7 @@ const BatchExportScreen: React.FC = () => {
                                                 horizontal: C === 0 ? "center" : isNumeric ? "right" : "left",
                                                 vertical: "center",
                                             },
-                                            border: borderAll,
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                     }
                                 }
@@ -2972,6 +3541,11 @@ const BatchExportScreen: React.FC = () => {
                     else if (data.type === "stockValue") {
                         const exportAoa: any[][] = [];
                         const groupRowDepthMap = new Map<number, number>();
+                        const dateBanner = formatDisplayPeriod(fromDate, toDate);
+                        const colCount = data.hasGrouping ? 5 : 8;
+
+                        exportAoa.push([fullReportTitle]);
+                        exportAoa.push([dateBanner]);
 
                         if (data.hasGrouping) {
                             const flattenedRows = data.flattenedRows || [];
@@ -3037,17 +3611,15 @@ const BatchExportScreen: React.FC = () => {
                         const ws = XLSX.utils.aoa_to_sheet(exportAoa.length ? exportAoa : [["No records found"]]);
 
                         if (exportAoa.length > 0) {
+                            ws["!merges"] = [
+                                { s: { r: 0, c: 0 }, e: { r: 0, c: colCount - 1 } },
+                                { s: { r: 1, c: 0 }, e: { r: 1, c: colCount - 1 } },
+                            ];
                             const range = XLSX.utils.decode_range(ws["!ref"] || "A1:A1");
-                            const borderAll = {
-                                top: { style: "thin", color: { rgb: "000000" } },
-                                bottom: { style: "thin", color: { rgb: "000000" } },
-                                left: { style: "thin", color: { rgb: "000000" } },
-                                right: { style: "thin", color: { rgb: "000000" } },
-                            };
 
                             for (let R = range.s.r; R <= range.e.r; ++R) {
-                                const isHeader = R === 0;
-                                const isTotal = R === 1;
+                                const isBannerOrHeader = R <= 2;
+                                const isTotal = R === 3;
                                 const groupDepth = groupRowDepthMap.get(R);
                                 const isGroup = groupDepth !== undefined;
 
@@ -3056,19 +3628,19 @@ const BatchExportScreen: React.FC = () => {
                                     const cell = ws[cellRef];
                                     if (!cell) continue;
 
-                                    if (isHeader) {
+                                    if (isBannerOrHeader) {
                                         cell.s = {
-                                            fill: { fgColor: { rgb: "FFFF00" } },
-                                            font: { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } },
-                                            alignment: { horizontal: C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
-                                            border: borderAll,
+                                            fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
+                                            font: { name: "prosans", sz: R === 0 ? 12 : 11, bold: true, color: { rgb: "000000" } },
+                                            alignment: { horizontal: R < 2 ? "center" : C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                     } else if (isTotal) {
                                         cell.s = {
-                                            fill: { fgColor: { rgb: "E0E7FF" } },
-                                            font: { name: "prosans", sz: 11.5, bold: true, color: { rgb: "1E3A8A" } },
+                                            fill: { fgColor: { rgb: EXCEL_FILL_TOTAL } },
+                                            font: { name: "prosans", sz: 11.5, bold: true, color: { rgb: "000000" } },
                                             alignment: { horizontal: C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
-                                            border: borderAll,
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                         if (typeof cell.v === "number" && (C === 2 || C === 4 || C === 5 || C === 7)) {
                                             cell.s.numFmt = "₹#,##0.00";
@@ -3079,7 +3651,7 @@ const BatchExportScreen: React.FC = () => {
                                         cell.s = {
                                             fill: {
                                                 fgColor: {
-                                                    rgb: isFirstGroup ? "DBEAFE" : isSecondGroup ? "F1F5F9" : "F8FAFC",
+                                                    rgb: isFirstGroup ? EXCEL_FILL_GROUP_L1 : isSecondGroup ? EXCEL_FILL_GROUP_L2 : EXCEL_FILL_GROUP_L3,
                                                 },
                                             },
                                             font: {
@@ -3087,11 +3659,11 @@ const BatchExportScreen: React.FC = () => {
                                                 sz: isFirstGroup ? 11.5 : 10.5,
                                                 bold: isFirstGroup || isSecondGroup,
                                                 color: {
-                                                    rgb: isFirstGroup ? "1E3A8A" : isSecondGroup ? "334155" : "475569",
+                                                    rgb: isFirstGroup ? "1E3A8A" : isSecondGroup ? "1E3A8A" : "475569",
                                                 },
                                             },
                                             alignment: { horizontal: C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
-                                            border: borderAll,
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                         if (typeof cell.v === "number" && (C === 2 || C === 4)) {
                                             cell.s.numFmt = "₹#,##0.00";
@@ -3100,7 +3672,7 @@ const BatchExportScreen: React.FC = () => {
                                         cell.s = {
                                             font: { name: "prosans", sz: 10.5, color: { rgb: "000000" } },
                                             alignment: { horizontal: C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
-                                            border: borderAll,
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                         if (typeof cell.v === "number" && (C === 2 || C === 4 || C === 5 || C === 7)) {
                                             cell.s.numFmt = "₹#,##0.00";
@@ -3117,33 +3689,59 @@ const BatchExportScreen: React.FC = () => {
                         const safeTitle = `${cfg.reportName.replace(/[^a-zA-Z0-9]/g, "")}_${mode}`.substring(0, 31);
                         XLSX.utils.book_append_sheet(wb, ws, safeTitle);
                     }
-                    // 9. STANDARD TABLE ROWS (Supports Template Columns & Yellow Header Box Layout)
+                    // 9. STANDARD TABLE ROWS (Supports Template Columns, Parent Labels & Highlighted Header/Subheader/Total)
                     else {
                         const rawRows = data.rows || [];
                         const templateCols = data.templateCols || [];
+                        const routeForLabels = data.reportRoute || cfg.path;
+                        const lolColumns = data.lolColumns;
 
-                        // Determine columns to display
+                        // Determine columns to display with exact parent headings
                         let colsToUse: Array<{ key: string; label: string }> = [];
                         if (templateCols.length > 0) {
-                            colsToUse = templateCols.map((c: any) => ({
-                                key: c.key,
-                                label: c.label || c.key,
-                            }));
+                            colsToUse = templateCols
+                                .filter((c: any) => String(c.key || "").toLowerCase() !== "sno")
+                                .map((c: any) => ({
+                                    key: c.key,
+                                    label: resolveParentColumnLabel(c.key, c.label, routeForLabels, lolColumns),
+                                }));
                         } else if (rawRows.length > 0) {
-                            const keys = Object.keys(rawRows[0]).slice(0, 15);
+                            const keys = Object.keys(rawRows[0])
+                                .filter((k) => k.toLowerCase() !== "sno")
+                                .slice(0, 15);
                             colsToUse = keys.map((k) => ({
                                 key: k,
-                                label: k.replace(/_/g, " ").toUpperCase(),
+                                label: resolveParentColumnLabel(k, undefined, routeForLabels, lolColumns),
                             }));
                         }
 
-                        // Standard font size 12pt for headers and readable font size for data
                         const headerFontSize = 12;
                         const fontSize = 11;
 
                         const exportAoa: any[][] = [];
                         const headerRow = ["S.No", ...colsToUse.map((c) => c.label)];
+                        const totalColsCount = headerRow.length;
+
+                        exportAoa.push([fullReportTitle]);
+                        exportAoa.push([formatDisplayPeriod(fromDate, toDate)]);
                         exportAoa.push(headerRow);
+
+                        const hasSummableCols = colsToUse.some((c) => isSummableTableKey(c.key));
+                        if (hasSummableCols && rawRows.length > 0) {
+                            const totalRow: any[] = ["Total"];
+                            colsToUse.forEach((c) => {
+                                if (isSummableTableKey(c.key)) {
+                                    const sum = rawRows.reduce((s: number, r: any) => {
+                                        const v = Number(r[c.key]);
+                                        return !isNaN(v) ? s + v : s;
+                                    }, 0);
+                                    totalRow.push(Number(sum.toFixed(2)));
+                                } else {
+                                    totalRow.push("");
+                                }
+                            });
+                            exportAoa.push(totalRow);
+                        }
 
                         rawRows.forEach((r: any, idx: number) => {
                             const row = [
@@ -3157,15 +3755,15 @@ const BatchExportScreen: React.FC = () => {
 
                         const ws = XLSX.utils.aoa_to_sheet(exportAoa.length ? exportAoa : [["No records found"]]);
 
-                        // Apply yellow header, solid black borders, and alignments
                         if (exportAoa.length > 0) {
+                            if (totalColsCount > 1) {
+                                ws["!merges"] = [
+                                    { s: { r: 0, c: 0 }, e: { r: 0, c: totalColsCount - 1 } },
+                                    { s: { r: 1, c: 0 }, e: { r: 1, c: totalColsCount - 1 } },
+                                ];
+                            }
                             const range = XLSX.utils.decode_range(ws["!ref"] || "A1:A1");
-                            const borderAll = {
-                                top: { style: "thin", color: { rgb: "000000" } },
-                                bottom: { style: "thin", color: { rgb: "000000" } },
-                                left: { style: "thin", color: { rgb: "000000" } },
-                                right: { style: "thin", color: { rgb: "000000" } },
-                            };
+                            const totalRowIdx = hasSummableCols && rawRows.length > 0 ? 3 : -1;
 
                             for (let R = range.s.r; R <= range.e.r; ++R) {
                                 for (let C = range.s.c; C <= range.e.c; ++C) {
@@ -3173,16 +3771,25 @@ const BatchExportScreen: React.FC = () => {
                                     const cell = ws[cellRef];
                                     if (!cell) continue;
 
-                                    if (R === 0) {
-                                        // Header row: Yellow background (#FFFF00), black bold font, bordered box
+                                    if (R <= 2) {
                                         cell.s = {
-                                            fill: { fgColor: { rgb: "FFFF00" } },
-                                            font: { name: "prosans", sz: headerFontSize, bold: true, color: { rgb: "000000" } },
-                                            alignment: { horizontal: C === 0 ? "center" : "center", vertical: "center" },
-                                            border: borderAll,
+                                            fill: { fgColor: { rgb: EXCEL_FILL_HEADER } },
+                                            font: { name: "prosans", sz: R === 0 ? headerFontSize : 11, bold: true, color: { rgb: "000000" } },
+                                            alignment: { horizontal: "center", vertical: "center" },
+                                            border: EXCEL_BORDER_THIN,
+                                        };
+                                    } else if (R === totalRowIdx) {
+                                        const isNumeric = typeof cell.v === "number";
+                                        cell.s = {
+                                            fill: { fgColor: { rgb: EXCEL_FILL_TOTAL } },
+                                            font: { name: "prosans", sz: 11, bold: true, color: { rgb: "000000" } },
+                                            alignment: {
+                                                horizontal: C === 0 ? "center" : isNumeric ? "right" : "left",
+                                                vertical: "center",
+                                            },
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                     } else {
-                                        // Data row: bordered cell, clean alignment
                                         const isNumeric = typeof cell.v === "number";
                                         cell.s = {
                                             font: { name: "prosans", sz: fontSize, color: { rgb: "000000" } },
@@ -3190,14 +3797,14 @@ const BatchExportScreen: React.FC = () => {
                                                 horizontal: C === 0 ? "center" : isNumeric ? "right" : "left",
                                                 vertical: "center",
                                             },
-                                            border: borderAll,
+                                            border: EXCEL_BORDER_THIN,
                                         };
                                     }
                                 }
                             }
 
                             // Dynamic column widths
-                            const colWidths: Array<{ wch: number }> = [{ wch: 7 }]; // S.No
+                            const colWidths: Array<{ wch: number }> = [{ wch: 8 }]; // S.No / Total
                             colsToUse.forEach((c) => {
                                 let maxLen = (c.label || "").length;
                                 rawRows.slice(0, 100).forEach((r: any) => {
@@ -3214,6 +3821,11 @@ const BatchExportScreen: React.FC = () => {
                     }
                 }
             }
+
+            // Apply uniform row height 22 across every row in all exported Excel worksheets
+            wb.SheetNames.forEach((sName) => {
+                applyExcelRowHeight(wb.Sheets[sName], 22);
+            });
 
             setExportStatusText("Finalizing Excel file...");
             XLSX.writeFile(wb, `Consolidated_Report_${dayjs().format("YYYYMMDD_HHmm")}.xlsx`);

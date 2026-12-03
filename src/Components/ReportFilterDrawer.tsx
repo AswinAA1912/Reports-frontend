@@ -69,10 +69,12 @@ interface ReportFilterDrawerProps {
     toDate?: string;
     onToDateChange?: (value: string) => void;
 
-    // SALE ORDER STATUS FILTER PROPS SPECIFIC TO PENDING SALE ORDER SCREEN
+    // SALE / PURCHASE ORDER STATUS FILTER PROPS
     showSaleOrderStatusFilter?: boolean;
     saleOrderStatusValue?: "pending" | "cancelled";
     onSaleOrderStatusChange?: (value: "pending" | "cancelled") => void;
+    orderStatusLabel?: string;
+    pendingOrderLabel?: string;
 
     // SHET SHEET STATUS RADIO FILTER (pending | complete | all)
     showShetSheetStatusFilter?: boolean;
@@ -153,10 +155,12 @@ const ReportFilterDrawer: React.FC<ReportFilterDrawerProps> = ({
     onStockFilterChange,
     onApply,
 
-    // SALE ORDER STATUS FILTER PROPS SPECIFIC TO PENDING SALE ORDER SCREEN
+    // SALE / PURCHASE ORDER STATUS FILTER PROPS
     showSaleOrderStatusFilter,
     saleOrderStatusValue,
     onSaleOrderStatusChange,
+    orderStatusLabel = "Sale Order Status",
+    pendingOrderLabel = "Pending Sale Order",
 
     // SHET SHEET STATUS RADIO FILTER
     showShetSheetStatusFilter,
@@ -447,11 +451,11 @@ const ReportFilterDrawer: React.FC<ReportFilterDrawerProps> = ({
                         </FormControl>
                     )}
 
-                    {/* SALE ORDER STATUS FILTER FOR PENDING SALE ORDER REPORT */}
+                    {/* ORDER STATUS FILTER FOR PENDING SALE / PURCHASE ORDER REPORT */}
                     {showSaleOrderStatusFilter && onSaleOrderStatusChange && (
                         <FormControl sx={{ mb: 2, display: "block" }}>
                             <FormLabel sx={{ fontWeight: 600, color: "#1E3A8A", fontSize: "0.875rem", display: "block", mb: 0.5 }}>
-                                Sale Order Status
+                                {orderStatusLabel}
                             </FormLabel>
                             <RadioGroup
                                 value={saleOrderStatusValue || "pending"}
@@ -462,7 +466,7 @@ const ReportFilterDrawer: React.FC<ReportFilterDrawerProps> = ({
                                 <FormControlLabel
                                     value="pending"
                                     control={<Radio size="small" sx={{ color: "#1E3A8A", "&.Mui-checked": { color: "#1E3A8A" } }} />}
-                                    label={<Typography sx={{ fontSize: "0.825rem" }}>Pending Sale Order</Typography>}
+                                    label={<Typography sx={{ fontSize: "0.825rem" }}>{pendingOrderLabel}</Typography>}
                                 />
                                 <FormControlLabel
                                     value="cancelled"

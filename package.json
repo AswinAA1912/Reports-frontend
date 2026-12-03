@@ -66,5 +66,10 @@
     "typescript": "^5.2.2",
     "vite": "^4.4.9",
     "vitest": "^0.34.6"
+  },
+  "allowScripts": {
+    "@swc/core@1.16.22": true,
+    "esbuild@0.18.20": true,
+    "core-js@3.51.0": true
   }
 }

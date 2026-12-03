@@ -96,7 +96,20 @@ import { PurchaseOrderReport, PurchaseOrderReportItem } from "../services/purcha
 import { bankboxService } from "../services/bankbox.service";
 import { DayAbstractReportService } from "../services/dayAbstract.service";
 import { StockAbstractReportService } from "../services/dayStockAbstract.service";
-import { itemwisestockvaluereportservice, godownwisestockvaluereportservice } from "../services/stockValueReport.service";
+import { itemwisestockvaluereportservice, godownwisestockvaluereportservice, stockGroupingService } from "../services/stockValueReport.service";
+import {
+    avgRate as stockValueAvgRate,
+    buildStockValueGroups,
+    filterStockValueRows,
+    flattenStockValueTree,
+    formatQtyWithBag as formatStockValueQtyWithBag,
+    formatTotalQtyWithBag as formatStockValueTotalQtyWithBag,
+    sortStockValueGroups,
+    sortStockValueItems,
+    StockValuePresetConfig,
+    sum as stockValueSum,
+    sumClosingValue as stockValueSumClosingValue,
+} from "../reports/Stock/stockValueReport";
 import { stockValueReportService } from "../services/stockValueRateMaster.service";
 import { ShetSheetReportService, ShetSheetItem } from "../services/ShetSheetReport.service";
 import { StockDifferenceService, StockDifferenceItem } from "../services/Stock Difference.service";
@@ -1263,12 +1276,206 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
     "/stockvalue": {
         modes: ["Itemwise", "Godownwise"],
         exportTypes: ["Standard"],
-        fetchData: async ({ from, to, mode }) => {
-            const isGodown = mode === "Godownwise";
-            const service = isGodown ? godownwisestockvaluereportservice.getGodownwiseReports : itemwisestockvaluereportservice.getItemwiseReports;
-            const res = await service({ Fromdate: from, Todate: to });
-            const rows = res.data?.data || [];
-            return { type: "table", title: `Stock Value (${mode})`, rows };
+        fetchData: async ({ from, to, mode, templateId }) => {
+            const isGodown = mode === "Godownwise" || mode === "Expanded";
+            const reportNameParam = isGodown ? "StockValue-Godown" : "StockValue";
+
+            let templateCfg: Partial<StockValuePresetConfig> | null = null;
+            if (templateId && templateId !== "default") {
+                try {
+                    const tRes = await SettingsService.getReportEditData({
+                        reportId: Number(templateId),
+                        typeId: isGodown ? 2 : 1,
+                    });
+                    const dataObj = tRes.data?.data || {};
+                    let rawPreset =
+                        dataObj.reportInfo?.Preset_Config ??
+                        dataObj.Preset_Config ??
+                        dataObj.reportInfo?.presetConfig ??
+                        dataObj.presetConfig;
+
+                    if (!rawPreset) {
+                        const altRes = await SettingsService.getReportEditData({
+                            reportId: Number(templateId),
+                            typeId: isGodown ? 1 : 2,
+                        });
+                        const altData = altRes.data?.data || {};
+                        rawPreset =
+                            altData.reportInfo?.Preset_Config ??
+                            altData.Preset_Config ??
+                            altData.reportInfo?.presetConfig ??
+                            altData.presetConfig;
+                    }
+
+                    if (rawPreset) {
+                        try {
+                            templateCfg =
+                                typeof rawPreset === "string"
+                                    ? JSON.parse(rawPreset)
+                                    : rawPreset;
+                        } catch (e) {
+                            console.warn("Failed to parse StockValue Preset_Config in BatchExport", e);
+                        }
+                    }
+                } catch (e) {
+                    console.warn("Could not load StockValue template in BatchExport:", e);
+                }
+            }
+
+            const selectedFilters = templateCfg?.selectedFilters || {};
+            const selectedLevel2ByType = templateCfg?.selectedLevel2ByType || {};
+            const stockFilter = templateCfg?.stockFilter || "hasValues";
+            const nameFilter = templateCfg?.nameFilter;
+            const rangeFilter = templateCfg?.rangeFilter;
+            const sortConfig = templateCfg?.sortConfig || null;
+
+            const cfgRes = await stockGroupingService
+                .getGroupingConfig(reportNameParam)
+                .catch(() => ({ data: { data: [] as any[] } }));
+            const cfg = cfgRes.data?.data || [];
+
+            const groupConfig = cfg
+                .filter((g: any) => g.isGroupFilter)
+                .sort((a: any, b: any) => (a.Level_Id ?? 0) - (b.Level_Id ?? 0));
+
+            const filtersOnly = cfg.filter((g: any) => g.isGroupFilter === false);
+            const filterLevels: Record<number, any[]> = {};
+            filtersOnly.forEach((f: any) => {
+                const lvl = f.FilterLevel || 1;
+                if (!filterLevels[lvl]) filterLevels[lvl] = [];
+                filterLevels[lvl].push(f);
+            });
+
+            const lvl2 = cfg.filter((g: any) => g.FilterLevel === 2 && g.isGroupFilter === false);
+            const level2Meta = lvl2
+                .filter((l: any) => l.filterType)
+                .map((l: any) => ({
+                    columnName: l.columnName,
+                    type: Number(l.filterType),
+                }));
+            const level2TypeOrder = Array.from(new Set(level2Meta.map((m: any) => m.type))).sort(
+                (a: number, b: number) => a - b
+            );
+
+            const payload: any = {
+                Fromdate: from,
+                Todate: to,
+            };
+
+            let rawRows: any[] = [];
+            if (!isGodown) {
+                Object.keys(selectedFilters).forEach((col) => {
+                    const value = selectedFilters[col];
+                    const filter = Object.values(filterLevels)
+                        .flat()
+                        .find((f: any) => f.columnName === col);
+                    const label = filter?.options?.find(
+                        (o: any) => String(o.value) === String(value)
+                    )?.label;
+                    payload[col] = label || value;
+                });
+                const res = await itemwisestockvaluereportservice.getItemwiseReports(payload);
+                rawRows = res.data?.data || [];
+            } else {
+                const godownFilter = (filterLevels[1] || []).find(
+                    (f: any) => f.columnName === "Godown_Id" || f.columnName === "Godown_Name"
+                );
+                const godownId =
+                    selectedFilters["Godown_Id"] ||
+                    selectedFilters["Godown_Name"] ||
+                    (godownFilter ? selectedFilters[godownFilter.columnName] : undefined);
+
+                if (godownId && (!Array.isArray(godownId) || godownId.length > 0)) {
+                    const resolvedGodownId = Array.isArray(godownId) ? godownId[0] : godownId;
+                    payload.Godown_Id = resolvedGodownId;
+                    payload.godown_Id = resolvedGodownId;
+                }
+
+                const res = await godownwisestockvaluereportservice.getGodownwiseReports(payload);
+                rawRows = res.data?.data || [];
+            }
+
+            const filteredRows = filterStockValueRows(rawRows, {
+                selectedFilters,
+                filterLevels,
+                selectedLevel2ByType,
+                level2Meta,
+                level2TypeOrder,
+                stockFilter,
+                nameFilter,
+                rangeFilter,
+            });
+
+            const hasGrouping = groupConfig.length > 0;
+            if (hasGrouping) {
+                const built = buildStockValueGroups(filteredRows, groupConfig, isGodown);
+                const sorted = sortStockValueGroups(built, sortConfig);
+
+                const expandedMap: Record<string, boolean> = {
+                    ...(templateCfg?.expanded || {}),
+                };
+                if (Array.isArray(templateCfg?.expandedGroupPaths)) {
+                    templateCfg.expandedGroupPaths.forEach((p) => {
+                        if (p) expandedMap[p] = true;
+                    });
+                }
+
+                const flattenedRows = flattenStockValueTree(sorted, expandedMap);
+
+                return {
+                    type: "stockValue",
+                    title: `Stock Value (${mode})`,
+                    hasGrouping: true,
+                    flattenedRows,
+                    rawRows: filteredRows,
+                    totals: {
+                        rateAvg: stockValueAvgRate(filteredRows),
+                        balance: formatStockValueTotalQtyWithBag(
+                            stockValueSum(filteredRows, "Bal_Qty"),
+                            filteredRows,
+                            "Bal_Qty"
+                        ),
+                        closingValue: stockValueSumClosingValue(filteredRows),
+                    },
+                    fromDate: from,
+                    toDate: to,
+                };
+            }
+
+            const sortedItems = sortStockValueItems(filteredRows, sortConfig);
+            return {
+                type: "stockValue",
+                title: `Stock Value (${mode})`,
+                hasGrouping: false,
+                flattenedRows: [],
+                rawRows: sortedItems,
+                totals: {
+                    opening: formatStockValueTotalQtyWithBag(
+                        stockValueSum(sortedItems, "OB_Bal_Qty"),
+                        sortedItems,
+                        "OB_Bal_Qty"
+                    ),
+                    inQty: formatStockValueTotalQtyWithBag(
+                        stockValueSum(sortedItems, "Pur_Qty"),
+                        sortedItems,
+                        "Pur_Qty"
+                    ),
+                    outQty: formatStockValueTotalQtyWithBag(
+                        stockValueSum(sortedItems, "Sal_Qty"),
+                        sortedItems,
+                        "Sal_Qty"
+                    ),
+                    rateAvg: stockValueAvgRate(sortedItems),
+                    balance: formatStockValueTotalQtyWithBag(
+                        stockValueSum(sortedItems, "Bal_Qty"),
+                        sortedItems,
+                        "Bal_Qty"
+                    ),
+                    closingValue: stockValueSumClosingValue(sortedItems),
+                },
+                fromDate: from,
+                toDate: to,
+            };
         }
     },
 
@@ -1895,6 +2102,37 @@ const BatchExportScreen: React.FC = () => {
         setSelectedReports((prev) =>
             prev.map((r) => (r.id === id ? { ...r, ...updates } : r))
         );
+
+        if (updates.selectedTemplateId && updates.selectedTemplateId !== "default") {
+            const targetReport = selectedReports.find((r) => r.id === id);
+            if (targetReport && targetReport.reportKey === "stockvalue") {
+                const tplId = Number(updates.selectedTemplateId);
+                SettingsService.getReportEditData({ reportId: tplId, typeId: 1 })
+                    .then((res) => {
+                        const dataObj = res.data?.data || {};
+                        const rawPreset =
+                            dataObj.reportInfo?.Preset_Config ??
+                            dataObj.Preset_Config ??
+                            dataObj.reportInfo?.presetConfig ??
+                            dataObj.presetConfig;
+                        const cfg = rawPreset
+                            ? (typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset)
+                            : null;
+                        if (cfg?.toggleMode === "Expanded") {
+                            setSelectedReports((prev) =>
+                                prev.map((r) => (r.id === id ? { ...r, selectedModes: ["Godownwise"] } : r))
+                            );
+                        } else if (cfg?.toggleMode === "Abstract") {
+                            setSelectedReports((prev) =>
+                                prev.map((r) => (r.id === id ? { ...r, selectedModes: ["Itemwise"] } : r))
+                            );
+                        }
+                    })
+                    .catch(() => {
+                        // ignore mode auto-sync failure
+                    });
+            }
+        }
     };
 
     /* Open Save/Edit Preset Dialog */
@@ -2728,6 +2966,155 @@ const BatchExportScreen: React.FC = () => {
                         }
 
                         const safeTitle = `${cfg.reportName.replace(/[^a-zA-Z0-9]/g, "")}`.substring(0, 31);
+                        XLSX.utils.book_append_sheet(wb, ws, safeTitle);
+                    }
+                    // 8B. STOCK VALUE REPORT (Excel)
+                    else if (data.type === "stockValue") {
+                        const exportAoa: any[][] = [];
+                        const groupRowDepthMap = new Map<number, number>();
+
+                        if (data.hasGrouping) {
+                            const flattenedRows = data.flattenedRows || [];
+                            exportAoa.push(["S.No", "Name", "Rate Avg", "Balance", "Closing Value"]);
+                            exportAoa.push([
+                                "",
+                                "TOTAL",
+                                Number((data.totals?.rateAvg ?? 0).toFixed(2)),
+                                data.totals?.balance ?? "0.00",
+                                Number((data.totals?.closingValue ?? 0).toFixed(2)),
+                            ]);
+
+                            flattenedRows.forEach((row: any) => {
+                                if (row.kind === "group") {
+                                    groupRowDepthMap.set(exportAoa.length, Number(row.depth ?? 0));
+                                    exportAoa.push([
+                                        "",
+                                        `${"   ".repeat(row.depth)}${row.node.key}`,
+                                        Number((row.rateAvg ?? 0).toFixed(2)),
+                                        formatStockValueTotalQtyWithBag(row.balance, row.node.rows, "Bal_Qty"),
+                                        Number((row.closingValue ?? 0).toFixed(2)),
+                                    ]);
+                                } else {
+                                    exportAoa.push([
+                                        row.serial,
+                                        `${"   ".repeat(row.depth)}${cleanExportText(row.item.stock_item_name, "stock_item_name", row.item)}`,
+                                        Number((row.rate ?? 0).toFixed(2)),
+                                        formatStockValueQtyWithBag(row.balance, row.item),
+                                        Number((row.closingValue ?? 0).toFixed(2)),
+                                    ]);
+                                }
+                            });
+                        } else {
+                            const rawRows = data.rawRows || [];
+                            exportAoa.push(["S.No", "Item", "Opening", "In", "Out", "Rate Avg", "Closing", "Closing Value"]);
+                            exportAoa.push([
+                                "",
+                                "TOTAL",
+                                data.totals?.opening ?? "0.00",
+                                data.totals?.inQty ?? "0.00",
+                                data.totals?.outQty ?? "0.00",
+                                Number((data.totals?.rateAvg ?? 0).toFixed(2)),
+                                data.totals?.balance ?? "0.00",
+                                Number((data.totals?.closingValue ?? 0).toFixed(2)),
+                            ]);
+
+                            rawRows.forEach((r: any, idx: number) => {
+                                const clRate = Number(r.CL_Rate || 0);
+                                const bal = Number(r.Bal_Qty || 0);
+                                exportAoa.push([
+                                    idx + 1,
+                                    cleanExportText(r.stock_item_name, "stock_item_name", r),
+                                    formatStockValueQtyWithBag(r.OB_Bal_Qty, r),
+                                    formatStockValueQtyWithBag(r.Pur_Qty, r),
+                                    formatStockValueQtyWithBag(r.Sal_Qty, r),
+                                    Number(clRate.toFixed(2)),
+                                    formatStockValueQtyWithBag(r.Bal_Qty, r),
+                                    Number((bal * clRate).toFixed(2)),
+                                ]);
+                            });
+                        }
+
+                        const ws = XLSX.utils.aoa_to_sheet(exportAoa.length ? exportAoa : [["No records found"]]);
+
+                        if (exportAoa.length > 0) {
+                            const range = XLSX.utils.decode_range(ws["!ref"] || "A1:A1");
+                            const borderAll = {
+                                top: { style: "thin", color: { rgb: "000000" } },
+                                bottom: { style: "thin", color: { rgb: "000000" } },
+                                left: { style: "thin", color: { rgb: "000000" } },
+                                right: { style: "thin", color: { rgb: "000000" } },
+                            };
+
+                            for (let R = range.s.r; R <= range.e.r; ++R) {
+                                const isHeader = R === 0;
+                                const isTotal = R === 1;
+                                const groupDepth = groupRowDepthMap.get(R);
+                                const isGroup = groupDepth !== undefined;
+
+                                for (let C = range.s.c; C <= range.e.c; ++C) {
+                                    const cellRef = XLSX.utils.encode_cell({ r: R, c: C });
+                                    const cell = ws[cellRef];
+                                    if (!cell) continue;
+
+                                    if (isHeader) {
+                                        cell.s = {
+                                            fill: { fgColor: { rgb: "FFFF00" } },
+                                            font: { name: "prosans", sz: 12, bold: true, color: { rgb: "000000" } },
+                                            alignment: { horizontal: C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
+                                            border: borderAll,
+                                        };
+                                    } else if (isTotal) {
+                                        cell.s = {
+                                            fill: { fgColor: { rgb: "E0E7FF" } },
+                                            font: { name: "prosans", sz: 11.5, bold: true, color: { rgb: "1E3A8A" } },
+                                            alignment: { horizontal: C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
+                                            border: borderAll,
+                                        };
+                                        if (typeof cell.v === "number" && (C === 2 || C === 4 || C === 5 || C === 7)) {
+                                            cell.s.numFmt = "₹#,##0.00";
+                                        }
+                                    } else if (isGroup) {
+                                        const isFirstGroup = groupDepth === 0;
+                                        const isSecondGroup = groupDepth === 1;
+                                        cell.s = {
+                                            fill: {
+                                                fgColor: {
+                                                    rgb: isFirstGroup ? "DBEAFE" : isSecondGroup ? "F1F5F9" : "F8FAFC",
+                                                },
+                                            },
+                                            font: {
+                                                name: "prosans",
+                                                sz: isFirstGroup ? 11.5 : 10.5,
+                                                bold: isFirstGroup || isSecondGroup,
+                                                color: {
+                                                    rgb: isFirstGroup ? "1E3A8A" : isSecondGroup ? "334155" : "475569",
+                                                },
+                                            },
+                                            alignment: { horizontal: C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
+                                            border: borderAll,
+                                        };
+                                        if (typeof cell.v === "number" && (C === 2 || C === 4)) {
+                                            cell.s.numFmt = "₹#,##0.00";
+                                        }
+                                    } else {
+                                        cell.s = {
+                                            font: { name: "prosans", sz: 10.5, color: { rgb: "000000" } },
+                                            alignment: { horizontal: C === 0 ? "center" : C >= 2 ? "right" : "left", vertical: "center" },
+                                            border: borderAll,
+                                        };
+                                        if (typeof cell.v === "number" && (C === 2 || C === 4 || C === 5 || C === 7)) {
+                                            cell.s.numFmt = "₹#,##0.00";
+                                        }
+                                    }
+                                }
+                            }
+
+                            ws["!cols"] = data.hasGrouping
+                                ? [{ wch: 8 }, { wch: 42 }, { wch: 16 }, { wch: 22 }, { wch: 20 }]
+                                : [{ wch: 8 }, { wch: 36 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 15 }, { wch: 18 }, { wch: 18 }];
+                        }
+
+                        const safeTitle = `${cfg.reportName.replace(/[^a-zA-Z0-9]/g, "")}_${mode}`.substring(0, 31);
                         XLSX.utils.book_append_sheet(wb, ws, safeTitle);
                     }
                     // 9. STANDARD TABLE ROWS (Supports Template Columns & Yellow Header Box Layout)
@@ -3605,6 +3992,182 @@ const BatchExportScreen: React.FC = () => {
                             },
                         });
                     }
+                    // 8B. STOCK VALUE REPORT (PDF)
+                    else if (data.type === "stockValue") {
+                        doc.setFillColor(30, 58, 138);
+                        doc.rect(0, 0, 297, 18, "F");
+                        doc.setTextColor(255, 255, 255);
+                        doc.setFontSize(13);
+                        doc.text(fullReportTitle, 14, 12);
+                        doc.setFontSize(9);
+                        doc.text(`Period: ${fromDate} to ${toDate}`, 210, 12);
+
+                        const fmtPdfNum = (v: number) =>
+                            Number(v || 0).toLocaleString("en-IN", {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2,
+                            });
+
+                        if (data.hasGrouping) {
+                            const flattenedRows = data.flattenedRows || [];
+                            const headRow = ["S.No", "Name", "Rate Avg", "Balance", "Closing Value"];
+                            const body: any[] = [];
+                            const groupRowDepthMap = new Map<number, number>();
+
+                            body.push([
+                                "",
+                                "TOTAL",
+                                fmtPdfNum(data.totals?.rateAvg ?? 0),
+                                data.totals?.balance ?? "0.00",
+                                fmtPdfNum(data.totals?.closingValue ?? 0),
+                            ]);
+
+                            flattenedRows.forEach((row: any) => {
+                                if (row.kind === "group") {
+                                    groupRowDepthMap.set(body.length, Number(row.depth ?? 0));
+                                    body.push([
+                                        "",
+                                        `${"   ".repeat(row.depth)}${row.node.key}`,
+                                        fmtPdfNum(row.rateAvg ?? 0),
+                                        formatStockValueTotalQtyWithBag(row.balance, row.node.rows, "Bal_Qty"),
+                                        fmtPdfNum(row.closingValue ?? 0),
+                                    ]);
+                                } else {
+                                    body.push([
+                                        String(row.serial),
+                                        `${"   ".repeat(row.depth)}${cleanExportText(row.item.stock_item_name, "stock_item_name", row.item)}`,
+                                        fmtPdfNum(row.rate ?? 0),
+                                        formatStockValueQtyWithBag(row.balance, row.item),
+                                        fmtPdfNum(row.closingValue ?? 0),
+                                    ]);
+                                }
+                            });
+
+                            autoTableWithTamil(doc, {
+                                startY: 22,
+                                head: [headRow],
+                                body,
+                                theme: "grid",
+                                margin: { left: 10, right: 10 },
+                                tableWidth: 277,
+                                styles: {
+                                    font: activeFontName,
+                                    fontSize: 9,
+                                    cellPadding: 2,
+                                    overflow: "linebreak",
+                                    lineColor: [203, 213, 225],
+                                    lineWidth: 0.15,
+                                    textColor: [0, 0, 0],
+                                },
+                                headStyles: {
+                                    font: activeFontName,
+                                    fillColor: [30, 58, 138],
+                                    textColor: [255, 255, 255],
+                                    fontStyle: "bold",
+                                    lineColor: [36, 72, 178],
+                                    lineWidth: 0.2,
+                                },
+                                columnStyles: {
+                                    0: { cellWidth: 16, halign: "center" },
+                                    1: { cellWidth: 121, halign: "left" },
+                                    2: { cellWidth: 44, halign: "right" },
+                                    3: { cellWidth: 48, halign: "right" },
+                                    4: { cellWidth: 48, halign: "right" },
+                                },
+                                didParseCell: (cellData) => {
+                                    if (cellData.section === "head" && cellData.column.index >= 2) {
+                                        cellData.cell.styles.halign = "right";
+                                    }
+                                    if (cellData.section === "body") {
+                                        const groupDepth = groupRowDepthMap.get(cellData.row.index);
+                                        if (cellData.row.index === 0) {
+                                            cellData.cell.styles.fillColor = [224, 231, 255];
+                                            cellData.cell.styles.textColor = [30, 58, 138];
+                                            cellData.cell.styles.fontStyle = "bold";
+                                            cellData.cell.styles.fontSize = 9.5;
+                                        } else if (groupDepth === 0) {
+                                            cellData.cell.styles.fillColor = [219, 234, 254];
+                                            cellData.cell.styles.textColor = [30, 58, 138];
+                                            cellData.cell.styles.fontStyle = "bold";
+                                            cellData.cell.styles.fontSize = 9.5;
+                                        } else if (groupDepth === 1) {
+                                            cellData.cell.styles.fillColor = [241, 245, 249];
+                                            cellData.cell.styles.textColor = [51, 65, 85];
+                                            cellData.cell.styles.fontStyle = "bold";
+                                            cellData.cell.styles.fontSize = 8.8;
+                                        } else if (groupDepth !== undefined) {
+                                            cellData.cell.styles.fillColor = [248, 250, 252];
+                                            cellData.cell.styles.textColor = [71, 85, 105];
+                                            cellData.cell.styles.fontStyle = "normal";
+                                            cellData.cell.styles.fontSize = 8.5;
+                                        }
+                                    }
+                                },
+                            });
+                        } else {
+                            const rawRows = data.rawRows || [];
+                            const headRow = ["S.No", "Item", "Opening", "In", "Out", "Rate Avg", "Closing", "Closing Value"];
+                            const body: any[] = [
+                                [
+                                    "",
+                                    "TOTAL",
+                                    data.totals?.opening ?? "0.00",
+                                    data.totals?.inQty ?? "0.00",
+                                    data.totals?.outQty ?? "0.00",
+                                    fmtPdfNum(data.totals?.rateAvg ?? 0),
+                                    data.totals?.balance ?? "0.00",
+                                    fmtPdfNum(data.totals?.closingValue ?? 0),
+                                ],
+                                ...rawRows.map((r: any, idx: number) => {
+                                    const clRate = Number(r.CL_Rate || 0);
+                                    const bal = Number(r.Bal_Qty || 0);
+                                    return [
+                                        String(idx + 1),
+                                        cleanExportText(r.stock_item_name, "stock_item_name", r),
+                                        formatStockValueQtyWithBag(r.OB_Bal_Qty, r),
+                                        formatStockValueQtyWithBag(r.Pur_Qty, r),
+                                        formatStockValueQtyWithBag(r.Sal_Qty, r),
+                                        fmtPdfNum(clRate),
+                                        formatStockValueQtyWithBag(r.Bal_Qty, r),
+                                        fmtPdfNum(bal * clRate),
+                                    ];
+                                }),
+                            ];
+
+                            autoTableWithTamil(doc, {
+                                startY: 22,
+                                head: [headRow],
+                                body,
+                                theme: "grid",
+                                margin: { left: 10, right: 10 },
+                                tableWidth: 277,
+                                styles: {
+                                    font: activeFontName,
+                                    fontSize: 8.5,
+                                    cellPadding: 2,
+                                    overflow: "linebreak",
+                                    lineColor: [203, 213, 225],
+                                    lineWidth: 0.15,
+                                    textColor: [0, 0, 0],
+                                },
+                                headStyles: {
+                                    font: activeFontName,
+                                    fillColor: [30, 58, 138],
+                                    textColor: [255, 255, 255],
+                                    fontStyle: "bold",
+                                },
+                                didParseCell: (cellData) => {
+                                    if (cellData.column.index === 0) cellData.cell.styles.halign = "center";
+                                    if (cellData.column.index >= 2) cellData.cell.styles.halign = "right";
+                                    if (cellData.section === "body" && cellData.row.index === 0) {
+                                        cellData.cell.styles.fillColor = [239, 246, 255];
+                                        cellData.cell.styles.textColor = [30, 58, 138];
+                                        cellData.cell.styles.fontStyle = "bold";
+                                    }
+                                },
+                            });
+                        }
+                    }
                     // 9. STANDARD TABLE ROWS (Supports Template Columns & Yellow Header Box Layout)
                     else {
                         doc.setFillColor(30, 58, 138);
@@ -3691,10 +4254,10 @@ const BatchExportScreen: React.FC = () => {
     };
 
     return (
-        <Box sx={{ height: "100vh", bgcolor: "#f8fafc", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <Box sx={{ height: "100vh", width: "100%", bgcolor: "#f8fafc", display: "flex", flexDirection: "column", overflow: "hidden" }}>
             <Header />
 
-            <Box sx={{ p: { xs: 1.5, md: 3 }, maxWidth: 1200, margin: "0 auto", width: "100%", flex: 1, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
+            <Box sx={{ p: { xs: 1.5, sm: 2, md: 3 }, width: "100%", maxWidth: "100%", boxSizing: "border-box", flex: 1, display: "flex", flexDirection: "column", minHeight: 0, overflow: "hidden" }}>
                 {/* Header Title Section */}
                 <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={2} mb={3}>
                     <Box>
@@ -3707,7 +4270,7 @@ const BatchExportScreen: React.FC = () => {
                     </Box>
 
                     {/* Action Buttons */}
-                    <Box display="flex" gap={1.5} alignItems="center">
+                    <Box display="flex" gap={1.5} alignItems="center" flexWrap="wrap">
                         {/* Save / Update Preset Button */}
                         <Button
                             variant="outlined"
@@ -3934,15 +4497,15 @@ const BatchExportScreen: React.FC = () => {
                                 collisionDetection={closestCenter}
                                 onDragEnd={handleDragEnd}
                             >
-                                <Table stickyHeader size="small">
+                                <Table stickyHeader size="small" sx={{ width: "100%" }}>
                                     <TableHead>
                                         <TableRow sx={{ "& th": { bgcolor: "#1E3A8A", color: "#ffffff", fontWeight: 700, fontSize: "0.82rem", py: 1.2 } }}>
-                                            <TableCell width={90} align="center">S.No</TableCell>
-                                            <TableCell width={240}>Report Name</TableCell>
-                                            <TableCell width={240}>Report Mode(s)</TableCell>
-                                            <TableCell width={220}>Saved Template</TableCell>
-                                            <TableCell width={180}>Export Style</TableCell>
-                                            <TableCell width={80} align="center">Action</TableCell>
+                                            <TableCell sx={{ width: "8%", minWidth: 80 }} align="center">S.No</TableCell>
+                                            <TableCell sx={{ width: "24%", minWidth: 180 }}>Report Name</TableCell>
+                                            <TableCell sx={{ width: "26%", minWidth: 200 }}>Report Mode(s)</TableCell>
+                                            <TableCell sx={{ width: "22%", minWidth: 180 }}>Saved Template</TableCell>
+                                            <TableCell sx={{ width: "14%", minWidth: 140 }}>Export Style</TableCell>
+                                            <TableCell sx={{ width: "6%", minWidth: 70 }} align="center">Action</TableCell>
                                         </TableRow>
                                     </TableHead>
                                     <TableBody>

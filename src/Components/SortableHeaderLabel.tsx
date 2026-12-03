@@ -2,6 +2,7 @@ import React from "react";
 import { Box } from "@mui/material";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
+import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
 
 interface SortableHeaderLabelProps {
   label: string;
@@ -11,6 +12,7 @@ interface SortableHeaderLabelProps {
   onOpenFilter: (e: React.MouseEvent<HTMLElement>) => void;
   disableLabelFilterClick?: boolean;
   aggregationMode?: "sum" | "avg";
+  alwaysShowArrow?: boolean;
 }
 
 export const SortableHeaderLabel: React.FC<SortableHeaderLabelProps> = ({
@@ -21,6 +23,7 @@ export const SortableHeaderLabel: React.FC<SortableHeaderLabelProps> = ({
   onOpenFilter,
   disableLabelFilterClick = false,
   aggregationMode,
+  alwaysShowArrow = false,
 }) => {
   const isActive = sortConfig?.key === columnKey;
   const direction = sortConfig?.direction;
@@ -75,10 +78,10 @@ export const SortableHeaderLabel: React.FC<SortableHeaderLabelProps> = ({
           width: 16,
           height: 16,
           cursor: "pointer",
-          opacity: isActive ? 1 : 0.2,
+          opacity: isActive ? 1 : (alwaysShowArrow ? 0.65 : 0.2),
           transition: "opacity 0.2s",
           "th:hover &": {
-            opacity: isActive ? 1 : 0.6,
+            opacity: isActive ? 1 : (alwaysShowArrow ? 0.95 : 0.6),
           },
         }}
       >
@@ -88,6 +91,8 @@ export const SortableHeaderLabel: React.FC<SortableHeaderLabelProps> = ({
           ) : (
             <ArrowDownwardIcon sx={{ fontSize: "0.95rem" }} />
           )
+        ) : alwaysShowArrow ? (
+          <UnfoldMoreIcon sx={{ fontSize: "1rem" }} />
         ) : (
           <ArrowUpwardIcon sx={{ fontSize: "0.95rem" }} />
         )}

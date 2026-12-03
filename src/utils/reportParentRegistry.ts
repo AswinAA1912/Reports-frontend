@@ -236,6 +236,13 @@ const PARENT_REPORT_ALIAS_GROUPS: string[][] = [
     "/inwardActivity",
     "/inward-activity",
   ],
+  [
+    "STOCK VALUE",
+    "STOCK VALUE REPORT",
+    "STOCKVALUE",
+    "/stockValue",
+    "/stockvalue",
+  ],
 ];
 
 // Precompute normalized lookup -> group index

@@ -249,6 +249,12 @@ const PARENT_REPORT_ALIAS_GROUPS: string[][] = [
     "/pendingpurchaseorder",
     "/pendingPurchaseOrder",
   ],
+  [
+    "SALES EXPENSE DIFF",
+    "SALES EXPENSE DIFF REPORT",
+    "/salesexpensediff",
+    "/salesExpenseDiff",
+  ],
 ];
 
 // Precompute normalized lookup -> group index

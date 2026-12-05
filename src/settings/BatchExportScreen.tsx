@@ -94,6 +94,11 @@ import { OnlinePurchaseReportService, OnlinePurchaseReportItemService } from "..
 import { SaleOrderReport, SaleOrderReportItem, PendingSaleOrderReport, PendingSaleOrderItemReport } from "../services/saleOrderReport.service";
 import { PurchaseOrderReport, PurchaseOrderReportItem } from "../services/purchaseOrderReport.service";
 import { PendingPurchaseOrderReportService, PendingPurchaseOrderItemReportService } from "../services/pendingPurchaseOrder.service";
+import {
+    SalesExpenseDiffService,
+    extractOnlineSalesCoolieDatasets,
+    buildSalesExpenseDiffData,
+} from "../services/salesExpenseDiff.service";
 import { bankboxService } from "../services/bankbox.service";
 import { DayAbstractReportService } from "../services/dayAbstract.service";
 import { StockAbstractReportService } from "../services/dayStockAbstract.service";
@@ -198,8 +203,25 @@ const PARENT_REPORT_LABELS_BY_KEY: Record<string, Record<string, string>> = {
         Retailer_Name: "Customer",
         Item_Count: "Count",
         itemCount: "Count",
+        voucher_name: "Voucher",
         Total_Invoice_value: "Amount",
         Created_on: "Created On",
+        Product_Name: "Product",
+        Bill_Qty: "Quantity",
+        Rate: "Rate",
+    },
+    "/salesexpensediff": {
+        Ledger_Date: "Date",
+        invoice_no: "Invoice",
+        Retailer_Name: "Customer",
+        Item_Count: "Count",
+        voucher_name: "Voucher",
+        Total_Invoice_value: "Amount",
+        Created_on: "Created On",
+        Actual_Coolie: "Actual Coolie",
+        Invoice_Coolie: "Invoice Coolie",
+        Diff: "Diff",
+        Narration: "Narration",
         Product_Name: "Product",
         Bill_Qty: "Quantity",
         Rate: "Rate",
@@ -210,6 +232,7 @@ const PARENT_REPORT_LABELS_BY_KEY: Record<string, Record<string, string>> = {
         Retailer_Name: "Customer",
         Item_Count: "Count",
         itemCount: "Count",
+        voucher_name: "Voucher",
         Total_Invoice_value: "Amount",
         Created_on: "Created On",
         Product_Name: "Product",
@@ -1202,6 +1225,58 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                             { key: "Created_on", label: "Created On" },
                         ]),
                 reportRoute: "/salesreport",
+            };
+        }
+    },
+
+    // 5B. SALES EXPENSE DIFF
+    "/salesexpensediff": {
+        modes: ["Abstract"],
+        exportTypes: ["Standard"],
+        fetchData: async ({ from, to, templateId }) => {
+            const res = await SalesExpenseDiffService.getOnlineSalesCoolie({
+                Fromdate: from,
+                Todate: to,
+            });
+            const datasets = extractOnlineSalesCoolieDatasets(res);
+            const { abstractRows: rows } = buildSalesExpenseDiffData(datasets);
+
+            let templateCols: any[] = [];
+            if (templateId && templateId !== "default") {
+                try {
+                    const tRes = await SettingsService.getReportEditData({
+                        reportId: Number(templateId),
+                        typeId: 1,
+                    });
+                    if (tRes.data?.success && tRes.data.data?.columns) {
+                        templateCols = tRes.data.data.columns
+                            .filter((c: any) => c.enabled)
+                            .sort((a: any, b: any) => a.order - b.order);
+                    }
+                } catch (e) {
+                    console.warn(e);
+                }
+            }
+
+            return {
+                type: "table",
+                title: "Sales Expense Diff",
+                rows,
+                templateCols: templateCols.length > 0
+                    ? templateCols
+                    : [
+                        { key: "Ledger_Date", label: "Date" },
+                        { key: "invoice_no", label: "Invoice" },
+                        { key: "Retailer_Name", label: "Customer" },
+                        { key: "Item_Count", label: "Count" },
+                        { key: "voucher_name", label: "Voucher" },
+                        { key: "Total_Invoice_value", label: "Amount" },
+                        { key: "Actual_Coolie", label: "Actual Coolie" },
+                        { key: "Invoice_Coolie", label: "Invoice Coolie" },
+                        { key: "Diff", label: "Diff" },
+                        { key: "Narration", label: "Narration" },
+                    ],
+                reportRoute: "/salesexpensediff",
             };
         }
     },
@@ -2362,6 +2437,7 @@ const BatchExportScreen: React.FC = () => {
                     "/recievablepayable": "Receivable & Payable Report",
                     "/cashbox": "Cash Box Report",
                     "/salesreport": "Online Sales Report",
+                    "/salesexpensediff": "Sales Expense Diff",
                     "/salesreportlol": "Online Sales Report LOL",
                     "/purchasereport": "Online Purchase Report",
                     "/salesreportlr": "Sales Analytics Report",

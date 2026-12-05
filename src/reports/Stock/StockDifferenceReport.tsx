@@ -18,6 +18,9 @@ import {
     DialogContent,
     DialogActions,
     Button,
+    Menu,
+    Switch,
+    Tooltip,
 } from "@mui/material";
 import dayjs from "dayjs";
 import PageHeader from "../../Layout/PageHeader";
@@ -31,6 +34,22 @@ import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import ArrowDropUpIcon from "@mui/icons-material/ArrowDropUp";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import SettingsIcon from "@mui/icons-material/Settings";
+import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
+import {
+    DndContext,
+    closestCenter,
+    PointerSensor,
+    useSensor,
+    useSensors,
+} from "@dnd-kit/core";
+import {
+    SortableContext,
+    useSortable,
+    verticalListSortingStrategy,
+    arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import { preparePdfForTamil, autoTableWithTamil, drawTextWithTamil } from "../../utils/tamilPdfHelper";
@@ -57,6 +76,14 @@ type ColumnConfig = {
 };
 
 const NUMERIC_KEYS = ["System_Qty", "Actual_Qty", "Difference_Qty"];
+const NON_NUMERIC_KEYS = new Set(["SD_Id", "Godown_Id", "Product_Id", "Created_By"]);
+
+const formatFieldLabel = (key: string): string =>
+    key
+        .replace(/_/g, " ")
+        .replace(/([a-z])([A-Z])/g, "$1 $2")
+        .replace(/\s+/g, " ")
+        .trim();
 
 export const INITIAL_STOCK_DIFF_COLUMNS: ColumnConfig[] = [
     { key: "Godown_Name", label: "Godown", enabled: true, order: 0, align: "left", width: "9%" },
@@ -68,8 +95,56 @@ export const INITIAL_STOCK_DIFF_COLUMNS: ColumnConfig[] = [
     { key: "Difference_Qty", label: "Difference", enabled: true, order: 6, isNumeric: true, align: "right", width: "9%" },
     { key: "Remarks", label: "Remarks", enabled: true, order: 7, align: "left", width: "10%" },
     { key: "Created_At", label: "Created Date-Time", enabled: true, order: 8, align: "center", width: "17%" },
+    // Other columns appear under Disabled Columns
+    { key: "Stock_Group", label: "Stock Group", enabled: false, order: 9, align: "left" },
+    { key: "Created_By_Name", label: "Created By Name", enabled: false, order: 10, align: "left" },
+    { key: "Created_By", label: "Created By", enabled: false, order: 11, align: "left" },
+    { key: "Product_Id", label: "Product Id", enabled: false, order: 12, align: "left" },
+    { key: "Godown_Id", label: "Godown Id", enabled: false, order: 13, align: "left" },
+    { key: "SD_Id", label: "SD Id", enabled: false, order: 14, align: "left" },
 ];
-const INITIAL_COLUMNS = INITIAL_STOCK_DIFF_COLUMNS;
+
+const SortableColumnRow = ({
+    column,
+    onToggle,
+}: {
+    column: ColumnConfig;
+    onToggle: (key: string, enabled: boolean) => void;
+}) => {
+    const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+        id: column.key,
+    });
+
+    const style = {
+        transform: CSS.Transform.toString(transform),
+        transition,
+    };
+
+    return (
+        <Box
+            ref={setNodeRef}
+            style={style}
+            display="flex"
+            alignItems="center"
+            gap={1}
+            mb={0.5}
+            p={0.5}
+            sx={{ borderRadius: 1 }}
+        >
+            <Box {...listeners} {...attributes} sx={{ cursor: "grab", display: "flex", alignItems: "center" }}>
+                <DragIndicatorIcon fontSize="small" sx={{ color: "#94a3b8" }} />
+            </Box>
+            <Typography variant="body2" sx={{ flex: 1, fontSize: "0.82rem" }}>
+                {column.label}
+            </Typography>
+            <Switch
+                size="small"
+                checked={column.enabled}
+                onChange={(e) => onToggle(column.key, e.target.checked)}
+            />
+        </Box>
+    );
+};
 
 export function groupStockDifferenceByStockGroup(items: StockDifferenceItem[]) {
     const groupMap = new Map<string, StockDifferenceItem[]>();
@@ -126,8 +201,10 @@ const StockDifferenceReport: React.FC = () => {
     const [rawRows, setRawRows] = useState<StockDifferenceItem[]>([]);
     const [loading, setLoading] = useState(false);
 
-    // Columns config (Fixed list)
-    const columns = INITIAL_COLUMNS;
+    // Columns config & Column Settings state
+    const [columns, setColumns] = useState<ColumnConfig[]>(INITIAL_STOCK_DIFF_COLUMNS);
+    const [settingsAnchor, setSettingsAnchor] = useState<null | HTMLElement>(null);
+    const sensors = useSensors(useSensor(PointerSensor));
 
     // Header filter anchor & active column
     const [filterAnchor, setFilterAnchor] = useState<null | HTMLElement>(null);
@@ -206,6 +283,37 @@ const StockDifferenceReport: React.FC = () => {
             setRawRows(validRows);
             setPage(1);
 
+            // Discover any additional scalar columns returned by the API as Disabled Columns
+            if (validRows.length > 0) {
+                setColumns((prev) => {
+                    const existingKeys = new Set(prev.map((c) => c.key));
+                    let maxOrder = prev.reduce((max, c) => (c.order > max ? c.order : max), -1);
+                    const discovered: ColumnConfig[] = [];
+
+                    validRows.forEach((row: any) => {
+                        if (!row || typeof row !== "object") return;
+                        Object.entries(row).forEach(([key, val]) => {
+                            if (existingKeys.has(key)) return;
+                            if (val !== null && typeof val === "object") return;
+                            existingKeys.add(key);
+                            maxOrder += 1;
+                            const isIdLike = NON_NUMERIC_KEYS.has(key) || /(^|_)Id$/i.test(key);
+                            const isNum = !isIdLike && typeof val === "number";
+                            discovered.push({
+                                key,
+                                label: formatFieldLabel(key),
+                                enabled: false,
+                                order: maxOrder,
+                                isNumeric: isNum,
+                                align: isNum ? "right" : "left",
+                            });
+                        });
+                    });
+
+                    return discovered.length > 0 ? [...prev, ...discovered] : prev;
+                });
+            }
+
             // Auto-expand all unique Stock_Group groups
             const allGroups = Array.from(new Set(validRows.map((r) => String(r.Stock_Group ?? "Others"))));
             setExpandedKeys(allGroups.map((grp) => `Stock_Group:${grp}`));
@@ -246,6 +354,36 @@ const StockDifferenceReport: React.FC = () => {
                 const info = res.data.data.reportInfo || res.data.data;
                 if (info?.Report_Name) {
                     setReportName(info.Report_Name);
+                }
+
+                const templateCols: any[] = res.data.data.columns || [];
+                if (Array.isArray(templateCols) && templateCols.length > 0) {
+                    setColumns((prev) => {
+                        const updated = prev.map((col, idx) => {
+                            const tc = templateCols.find((x: any) => x.key === col.key);
+                            return {
+                                ...col,
+                                enabled: tc ? (tc.enabled === true || Number(tc.enabled) === 1) : false,
+                                order: tc?.order !== undefined ? Number(tc.order) : idx + INITIAL_STOCK_DIFF_COLUMNS.length,
+                            };
+                        });
+
+                        templateCols.forEach((tc: any, idx: number) => {
+                            if (tc?.key && !updated.some((c) => c.key === tc.key)) {
+                                const isNum = NUMERIC_KEYS.includes(tc.key);
+                                updated.push({
+                                    key: tc.key,
+                                    label: tc.label || formatFieldLabel(tc.key),
+                                    enabled: tc.enabled === true || Number(tc.enabled) === 1,
+                                    order: tc.order !== undefined ? Number(tc.order) : idx,
+                                    isNumeric: isNum,
+                                    align: isNum ? "right" : "left",
+                                });
+                            }
+                        });
+
+                        return updated.sort((a, b) => a.order - b.order);
+                    });
                 }
 
                 // Check stored Godown filter & column filters in Database Preset_Config
@@ -293,14 +431,72 @@ const StockDifferenceReport: React.FC = () => {
         }
     };
 
+    const handleResetColumns = () => {
+        setColumns((prev) => {
+            const baseKeys = new Set(INITIAL_STOCK_DIFF_COLUMNS.map((c) => c.key));
+            const dynamicCols = prev
+                .filter((c) => !baseKeys.has(c.key))
+                .map((c, idx) => ({
+                    ...c,
+                    enabled: false,
+                    order: INITIAL_STOCK_DIFF_COLUMNS.length + idx,
+                }));
+            return [...INITIAL_STOCK_DIFF_COLUMNS.map((c) => ({ ...c })), ...dynamicCols];
+        });
+    };
+
     const handleClearTemplate = () => {
         setSelectedTemplateId(null);
         setReportName("");
+        handleResetColumns();
         if (godowns.length > 0) {
             const allOption = godowns.find((g) => String(g.Godown_Id) === "0") || godowns[0];
             setSelectedGodown(allOption);
             setTempSelectedGodown(allOption);
         }
+    };
+
+    const handleToggleColumn = (key: string, checked: boolean) => {
+        setColumns((prev) => {
+            const maxEnabledOrder = prev.reduce(
+                (max, col) => (col.enabled && col.order > max ? col.order : max),
+                -1
+            );
+            return prev.map((c) => {
+                if (c.key !== key) return c;
+                return {
+                    ...c,
+                    enabled: checked,
+                    order: checked ? maxEnabledOrder + 1 : c.order,
+                };
+            });
+        });
+    };
+
+    const handleDragEnd = (event: any) => {
+        const { active, over } = event;
+        if (!over || active.id === over.id) return;
+
+        setColumns((cols) => {
+            const sorted = [...cols].sort((a, b) => a.order - b.order);
+            const enabledList = sorted.filter((c) => c.enabled);
+            const disabledList = sorted.filter((c) => !c.enabled);
+
+            const isDraggingEnabled = enabledList.some((c) => c.key === active.id);
+            const activeList = isDraggingEnabled ? enabledList : disabledList;
+
+            const oldIndex = activeList.findIndex((c) => c.key === active.id);
+            const newIndex = activeList.findIndex((c) => c.key === over.id);
+
+            if (oldIndex === -1 || newIndex === -1) return cols;
+
+            const reordered = arrayMove(activeList, oldIndex, newIndex);
+            const finalCols = isDraggingEnabled
+                ? [...reordered, ...disabledList]
+                : [...enabledList, ...reordered];
+
+            return finalCols.map((col, idx) => ({ ...col, order: idx }));
+        });
     };
 
     const handleSaveTemplate = async () => {
@@ -402,6 +598,11 @@ const StockDifferenceReport: React.FC = () => {
 
     /* ================= NUMERICAL FILTER HOOK ================= */
 
+    const numericKeys = useMemo(
+        () => columns.filter((c) => c.isNumeric).map((c) => c.key),
+        [columns]
+    );
+
     const {
         sortConfig: numSortConfig,
         rangeFilter: numRangeFilter,
@@ -414,7 +615,7 @@ const StockDifferenceReport: React.FC = () => {
         filteredAndSortedData: numFilteredAndSortedRows,
         getMinMax,
         clearRangeFilter,
-    } = useNumericalFilter(filteredRows, NUMERIC_KEYS);
+    } = useNumericalFilter(filteredRows, numericKeys);
 
     /* ================= SORTING ================= */
 
@@ -439,9 +640,16 @@ const StockDifferenceReport: React.FC = () => {
 
     /* ================= ENABLED COLUMNS ================= */
 
-    const enabledColumns = useMemo(() => {
-        return [...columns].filter((c) => c.enabled).sort((a, b) => a.order - b.order);
+    const orderedColumns = useMemo(() => {
+        return [...columns].sort((a, b) => a.order - b.order);
     }, [columns]);
+
+    const enabledColumns = useMemo(() => {
+        return orderedColumns.filter((c) => c.enabled);
+    }, [orderedColumns]);
+
+    const useFixedTableLayout =
+        enabledColumns.length <= 9 && enabledColumns.every((c) => Boolean(c.width));
 
     /* ================= GROUPING LOGIC ================= */
 
@@ -590,7 +798,7 @@ const StockDifferenceReport: React.FC = () => {
                         );
                         groupRow.push(formatOneDecimal(sum));
                     } else {
-                        groupRow.push(row.__rows.length);
+                        groupRow.push("");
                     }
                 });
                 rows.push(groupRow);
@@ -640,7 +848,7 @@ const StockDifferenceReport: React.FC = () => {
                             );
                             return formatOneDecimal(sum);
                         }
-                        return String(row.__rows.length);
+                        return "";
                     }),
                 ];
             } else {
@@ -716,6 +924,22 @@ const StockDifferenceReport: React.FC = () => {
                     }
                     setSaveDialogOpen(true);
                 }}
+                settingsSlot={
+                    <Tooltip title="Column Settings">
+                        <IconButton
+                            size="small"
+                            onClick={(e) => setSettingsAnchor(e.currentTarget)}
+                            sx={{
+                                height: 24,
+                                width: 24,
+                                backgroundColor: "#fff",
+                                borderRadius: 0.5,
+                            }}
+                        >
+                            <SettingsIcon fontSize="small" />
+                        </IconButton>
+                    </Tooltip>
+                }
             />
 
             <ReportFilterDrawer
@@ -792,13 +1016,20 @@ const StockDifferenceReport: React.FC = () => {
                         borderRadius: 1,
                         border: "1px solid #cbd5e1",
                         overflowY: "auto",
-                        overflowX: "hidden",
+                        overflowX: useFixedTableLayout ? "hidden" : "auto",
                         maxHeight: "calc(100vh - 120px)",
                         width: "100%",
                         flex: 1,
                     }}
                 >
-                    <Table size="small" stickyHeader sx={{ tableLayout: "fixed", width: "100%" }}>
+                    <Table
+                        size="small"
+                        stickyHeader
+                        sx={{
+                            tableLayout: useFixedTableLayout ? "fixed" : "auto",
+                            width: "100%",
+                        }}
+                    >
                         <TableHead
                             sx={{
                                 background: "#1E3A8A",
@@ -834,7 +1065,8 @@ const StockDifferenceReport: React.FC = () => {
                                             fontSize: "0.72rem",
                                             bgcolor: "#1E3A8A",
                                             borderRight: "1px solid #2448b2",
-                                            width: c.width,
+                                            width: useFixedTableLayout ? c.width : c.width || 130,
+                                            minWidth: useFixedTableLayout ? undefined : 110,
                                             p: "4px 4px",
                                             boxSizing: "border-box",
                                         }}
@@ -908,7 +1140,6 @@ const StockDifferenceReport: React.FC = () => {
                                 return finalRows.map((row: any, i) => {
                                     if (row.__group) {
                                         const expanded = expandedKeys.includes(row.__key);
-                                        const rowCount = row.__rows.length;
 
                                         return (
                                             <TableRow
@@ -1006,9 +1237,7 @@ const StockDifferenceReport: React.FC = () => {
                                                                 fontSize: "0.75rem",
                                                                 color: "#475569",
                                                             }}
-                                                        >
-                                                            {rowCount}
-                                                        </TableCell>
+                                                        />
                                                     );
                                                 })}
                                             </TableRow>
@@ -1091,6 +1320,76 @@ const StockDifferenceReport: React.FC = () => {
                     onRowsPerPageChange={setRowsPerPage}
                 />
             </Box>
+
+            {/* COLUMN SETTINGS MENU */}
+            <Menu
+                anchorEl={settingsAnchor}
+                open={Boolean(settingsAnchor)}
+                onClose={() => setSettingsAnchor(null)}
+                PaperProps={{
+                    sx: {
+                        width: 320,
+                        maxHeight: 520,
+                        p: 1.5,
+                    },
+                }}
+            >
+                <Box display="flex" justifyContent="space-between" alignItems="center" mb={1}>
+                    <Typography variant="subtitle2" sx={{ fontWeight: "bold", color: "#1E3A8A" }}>
+                        Configure Columns
+                    </Typography>
+                    <Button
+                        size="small"
+                        color="info"
+                        sx={{ fontSize: "0.75rem", textTransform: "none", p: 0.5 }}
+                        onClick={handleResetColumns}
+                    >
+                        Reset
+                    </Button>
+                </Box>
+
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                    <Box sx={{ maxHeight: 420, overflowY: "auto", pr: 0.5 }}>
+                        <Typography fontSize="0.75rem" fontWeight={700} color="#1e3a8a" mb={0.5}>
+                            Enabled Columns ({orderedColumns.filter((c) => c.enabled).length})
+                        </Typography>
+
+                        <SortableContext
+                            items={orderedColumns.filter((c) => c.enabled).map((c) => c.key)}
+                            strategy={verticalListSortingStrategy}
+                        >
+                            {orderedColumns
+                                .filter((c) => c.enabled)
+                                .map((col) => (
+                                    <SortableColumnRow
+                                        key={col.key}
+                                        column={col}
+                                        onToggle={(key) => handleToggleColumn(key, false)}
+                                    />
+                                ))}
+                        </SortableContext>
+
+                        <Typography fontSize="0.75rem" fontWeight={700} color="#64748b" mt={2} mb={0.5}>
+                            Disabled Columns ({orderedColumns.filter((c) => !c.enabled).length})
+                        </Typography>
+
+                        <SortableContext
+                            items={orderedColumns.filter((c) => !c.enabled).map((c) => c.key)}
+                            strategy={verticalListSortingStrategy}
+                        >
+                            {orderedColumns
+                                .filter((c) => !c.enabled)
+                                .map((col) => (
+                                    <SortableColumnRow
+                                        key={col.key}
+                                        column={col}
+                                        onToggle={(key) => handleToggleColumn(key, true)}
+                                    />
+                                ))}
+                        </SortableContext>
+                    </Box>
+                </DndContext>
+            </Menu>
 
             {/* HEADER FILTER MENU */}
             <HeaderFilterMenu

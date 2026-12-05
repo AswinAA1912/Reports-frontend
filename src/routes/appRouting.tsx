@@ -42,6 +42,7 @@ import CashBoxReport from "../reports/Abstract/CashBoxReport";
 import BankAbstractReport from "../reports/Abstract/BankAbstractReport";
 import ChequeTransactionReport from "../reports/Abstract/ChequeTransactionReport";
 import PendingSaleOrder from "../reports/Sales/PendingSaleOrderReport";
+import SalesExpenseDiff from "../reports/Sales/SalesExpenseDiff";
 import InStockReport from "../reports/Stock/InStockReport";
 import SalesDeliveryReport from "../reports/Sales/salesDeliveryReport";
 import PurchaseReport from "../reports/Purchase/PurchaseReport";
@@ -98,8 +99,8 @@ const URLSyncHandler: React.FC<{ setActiveCategory: (cat: string) => void }> = (
       "/inwardActivity": "Inward Activity",
       "/inwardactivity": "Inward Activity",
       "/inward-activity": "Inward Activity",
-      "/pendingpurchaseorder": "Pending Purchase Order",
       "/pendingPurchaseOrder": "Pending Purchase Order",
+      "/salesExpenseDiff": "Sales Expense Diff",
       "/": "Login",
     };
 
@@ -169,6 +170,17 @@ const AppRouting: React.FC<AppRoutingProps> = ({
                 fullWidth
               >
                 <OnlineSalesReportPage />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/salesExpenseDiff"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <SalesExpenseDiff />
               </AppLayout>
             </RequireAuth>
           }

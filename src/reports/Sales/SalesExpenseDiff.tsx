@@ -47,6 +47,7 @@ import PageHeader from "../../Layout/PageHeader";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import CommonPagination from "../../Components/CommonPagination";
 import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import { exportToPDF } from "../../utils/exportToPDF";
 import { exportToExcel } from "../../utils/exportToExcel";
 import {
@@ -110,6 +111,42 @@ const BASE_CURRENCY_KEYS = new Set([
 ]);
 
 const SKIPPED_DYNAMIC_KEYS = new Set(["_rowKey", "items", "costCenters", "expenses"]);
+
+const DEFAULT_FIXED_COL_KEYS = new Set([
+    "sno",
+    "Ledger_Date",
+    "invoice_no",
+    "Retailer_Name",
+    "Item_Count",
+    "voucher_name",
+    "Total_Invoice_value",
+    "Actual_Coolie",
+    "Invoice_Coolie",
+    "Diff",
+    "Narration",
+]);
+
+const formatCleanColumnLabel = (
+    resolvedKey: string,
+    savedLabel: any,
+    baseLabel?: string
+): string => {
+    const raw = String(savedLabel ?? "").trim();
+    const isRawOrPrefixed =
+        !raw ||
+        raw === resolvedKey ||
+        isExpenseAccountColumnKey(raw) ||
+        isExpenseActualColumnKey(raw) ||
+        isExpenseDiffColumnKey(raw) ||
+        isCostCenterColumnKey(raw) ||
+        /^[a-z0-9]+_[a-z0-9_]+$/i.test(raw);
+    if (isRawOrPrefixed && baseLabel) return baseLabel;
+    if (!isRawOrPrefixed) return raw;
+    return resolvedKey
+        .replace(/^(exp|expActual|expDiff|cc)__/, "")
+        .replace(/_/g, " ")
+        .trim();
+};
 
 const isSnoCol = (col: { key?: string; label?: string }): boolean => {
     const normKey = (col.key || "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -444,10 +481,15 @@ const SalesExpenseDiff: React.FC = () => {
         }
 
         const templateSno = templateCols.find((t) => isSnoCol(t));
+        const snoEnabled = templateSno
+            ? templateSno.enabled === true ||
+              Number(templateSno.enabled) === 1 ||
+              String(templateSno.enabled).toLowerCase() === "true"
+            : true;
         const snoCol: ColumnConfig = {
             key: "sno",
             label: "S.No",
-            enabled: templateSno ? templateSno.enabled : true,
+            enabled: snoEnabled,
             order: 0,
         };
 
@@ -457,13 +499,25 @@ const SalesExpenseDiff: React.FC = () => {
                     (b.key || "").toLowerCase().replace(/[^a-z0-9]/g, "") ===
                     (col.key || "").toLowerCase().replace(/[^a-z0-9]/g, "")
             );
+            const isColEnabled =
+                col.enabled === true ||
+                Number(col.enabled) === 1 ||
+                String(col.enabled).toLowerCase() === "true";
+            const resolvedKey = base?.key || col.key;
+            const resolvedLabel = formatCleanColumnLabel(
+                resolvedKey,
+                col.label,
+                base?.label
+            );
             return {
-                key: col.key,
-                label: col.label || base?.label || col.key,
-                enabled: col.enabled,
-                order: col.order ?? 0,
-                groupBy: col.groupBy ?? 0,
-                type: base?.type,
+                key: resolvedKey,
+                label: resolvedLabel,
+                enabled: isColEnabled,
+                order: Number(col.order ?? 0),
+                groupBy: Number(col.groupBy ?? 0),
+                type:
+                    base?.type ||
+                    (isExpenseAccountColumnKey(resolvedKey) ? "number" : undefined),
             };
         });
 
@@ -511,25 +565,26 @@ const SalesExpenseDiff: React.FC = () => {
         const out: ColumnConfig[] = [];
         enabledColumns.forEach((col) => {
             if (isExpenseAccountColumnKey(col.key)) {
-                const accName = getExpenseAccountNameFromKey(col.key) || col.label;
+                const slug = getExpenseAccountNameFromKey(col.key) || col.label;
+                const accLabel = col.label || slug.replace(/_/g, " ");
                 out.push(
                     {
-                        key: getExpenseActualColumnKey(accName),
-                        label: `Actual ${accName}`,
+                        key: getExpenseActualColumnKey(slug),
+                        label: `Actual ${accLabel}`,
                         enabled: true,
                         order: col.order,
                         type: "number",
                     },
                     {
                         key: col.key,
-                        label: `Invoice ${accName}`,
+                        label: `Invoice ${accLabel}`,
                         enabled: true,
                         order: col.order,
                         type: "number",
                     },
                     {
-                        key: getExpenseDiffColumnKey(accName),
-                        label: `${accName} Diff`,
+                        key: getExpenseDiffColumnKey(slug),
+                        label: `${accLabel} Diff`,
                         enabled: true,
                         order: col.order,
                         type: "number",
@@ -541,6 +596,13 @@ const SalesExpenseDiff: React.FC = () => {
         });
         return out;
     }, [enabledColumns]);
+
+    const useFixedTableLayout = useMemo(
+        () =>
+            displayColumns.length <= 11 &&
+            displayColumns.every((c) => DEFAULT_FIXED_COL_KEYS.has(c.key)),
+        [displayColumns]
+    );
 
     /* ================= LOAD SINGLE 3-DATASET API DATA ================= */
 
@@ -599,6 +661,43 @@ const SalesExpenseDiff: React.FC = () => {
     };
 
     const getColumnCellSx = (colKey: string) => {
+        if (!useFixedTableLayout) {
+            switch (colKey) {
+                case "sno":
+                    return { minWidth: "56px" };
+                case "Ledger_Date":
+                    return { minWidth: "90px" };
+                case "invoice_no":
+                    return { minWidth: "130px" };
+                case "Retailer_Name":
+                    return { minWidth: "200px", maxWidth: "280px" };
+                case "Item_Count":
+                    return { minWidth: "68px" };
+                case "voucher_name":
+                    return { minWidth: "120px" };
+                case "Total_Invoice_value":
+                    return { minWidth: "110px" };
+                case "Actual_Coolie":
+                case "Invoice_Coolie":
+                    return { minWidth: "115px" };
+                case "Diff":
+                    return { minWidth: "90px" };
+                case "Narration":
+                    return { minWidth: "170px", maxWidth: "260px" };
+                case "Created_on":
+                    return { minWidth: "140px" };
+                default:
+                    if (
+                        isExpenseActualColumnKey(colKey) ||
+                        isExpenseAccountColumnKey(colKey) ||
+                        isExpenseDiffColumnKey(colKey)
+                    ) {
+                        return { minWidth: "165px" };
+                    }
+                    return { minWidth: "115px" };
+            }
+        }
+
         switch (colKey) {
             case "sno":
                 return { width: "4%", minWidth: "52px" };
@@ -625,13 +724,6 @@ const SalesExpenseDiff: React.FC = () => {
             case "Created_on":
                 return { width: "11%", minWidth: "128px" };
             default:
-                if (
-                    isExpenseActualColumnKey(colKey) ||
-                    isExpenseAccountColumnKey(colKey) ||
-                    isExpenseDiffColumnKey(colKey)
-                ) {
-                    return { width: "10%", minWidth: "125px" };
-                }
                 return { width: "9%", minWidth: "100px" };
         }
     };
@@ -793,11 +885,42 @@ const SalesExpenseDiff: React.FC = () => {
                 reportId,
                 typeId: 1,
             });
+            const info = res?.data?.data?.reportInfo || res?.data?.data;
+            if (!tName && info?.Report_Name) {
+                setReportName(info.Report_Name);
+            }
+
             const cols = res?.data?.data?.columns || [];
             setTemplateConfig(cols);
-            setColumns(
-                applyTemplateToColumns(SALES_EXPENSE_DIFF_INITIAL_COLUMNS, cols)
+            setColumns((prev) =>
+                applyTemplateToColumns(
+                    prev.length > 0 ? prev : SALES_EXPENSE_DIFF_INITIAL_COLUMNS,
+                    cols
+                )
             );
+
+            const rawPreset = info?.Preset_Config;
+            if (rawPreset) {
+                try {
+                    const parsedPreset =
+                        typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset;
+                    if (parsedPreset && typeof parsedPreset === "object") {
+                        if (parsedPreset.diffFilterMode) {
+                            setDiffFilterMode(parsedPreset.diffFilterMode);
+                            setTempDiffFilterMode(parsedPreset.diffFilterMode);
+                        }
+                        if (parsedPreset.columnFilters) {
+                            setColumnFilters(parsedPreset.columnFilters);
+                        }
+                        if (parsedPreset.rangeFilter) {
+                            setNumRangeFilter(parsedPreset.rangeFilter);
+                        }
+                    }
+                } catch {
+                    // ignore invalid preset JSON
+                }
+            }
+
             toast.success("Template Loaded ✅");
         } catch (err) {
             console.error(err);
@@ -814,39 +937,93 @@ const SalesExpenseDiff: React.FC = () => {
                 return;
             }
             const userData = JSON.parse(localStorage.getItem("user") || "{}");
-            const cleanCols = columns.map((c) => ({
-                key: isSnoCol(c) ? "sno" : c.key,
-                label: isSnoCol(c) ? "S.No" : c.label,
-                enabled: c.enabled,
-                order: c.order,
-                groupBy: c.groupBy ?? 0,
-                dataType: "nvarchar",
-            }));
+            const createdBy = Number(
+                userData?.id || localStorage.getItem("userId") || 1
+            );
+
+            // Deduplicate and order columns cleanly for backend storage
+            const sortedForSave = [
+                ...columns.filter((c) => c.enabled).sort((a, b) => a.order - b.order),
+                ...columns.filter((c) => !c.enabled).sort((a, b) => a.order - b.order),
+            ];
+            const seenKeys = new Set<string>();
+            const cleanCols: any[] = [];
+            sortedForSave.forEach((c) => {
+                const rawKey = isSnoCol(c) ? "sno" : c.key;
+                const norm = String(rawKey).toLowerCase().replace(/[^a-z0-9]/g, "");
+                if (!norm || seenKeys.has(norm)) return;
+                seenKeys.add(norm);
+                cleanCols.push({
+                    key: rawKey,
+                    label: isSnoCol(c) ? "S.No" : c.label,
+                    enabled: c.enabled ? 1 : 0,
+                    order: cleanCols.length,
+                    groupBy: c.groupBy ?? 0,
+                    dataType: "nvarchar",
+                });
+            });
+
+            const presetConfig = {
+                diffFilterMode,
+                columnFilters,
+                rangeFilter: numRangeFilter,
+            };
 
             if (isEditTemplate && selectedTemplateId) {
-                await SettingsService.updateReport({
+                const res1 = await SettingsService.updateReport({
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
                     columns: cleanCols,
+                    presetConfig,
+                });
+                if (res1?.data?.success === false) {
+                    throw new Error(res1.data.message || "Update Failed");
+                }
+                await SettingsService.updateReport({
+                    reportId: selectedTemplateId,
+                    typeId: 2,
+                    reportName: reportName.trim(),
+                    columns: cleanCols,
+                    presetConfig,
                 });
                 toast.success("Template Updated Successfully ✅");
             } else {
-                await SettingsService.saveReportSettings({
+                const res = await SettingsService.saveReportSettings({
                     reportName: reportName.trim(),
-                    parentReport: parentReportName || "SALES EXPENSE DIFF",
+                    parentReport: resolveCanonicalParentName(
+                        window.location.pathname,
+                        parentReportName || "SALES EXPENSE DIFF"
+                    ),
                     abstractSP: "externalAPI/onlineSalesCoolie",
                     expandedSP: "externalAPI/onlineSalesCoolie",
-                    createdBy: Number(userData.id || 0),
+                    createdBy,
                     abstractColumns: cleanCols,
-                    expandedColumns: [],
+                    expandedColumns: cleanCols,
+                    presetConfig,
                 });
+                if (res?.data?.success === false) {
+                    throw new Error(res.data.message || "Save Failed");
+                }
+                const newReportId =
+                    (res as any)?.data?.reportId ||
+                    (res as any)?.data?.data?.Report_Id;
+                if (newReportId) {
+                    setSelectedTemplateId(Number(newReportId));
+                    setIsEditTemplate(true);
+                }
                 toast.success("Template Saved ✅");
             }
             setSaveDialogOpen(false);
-        } catch (err) {
+            if (typeof window !== "undefined" && typeof window.location?.reload === "function") {
+                setTimeout(() => {
+                    window.location.reload();
+                }, 500);
+            }
+        } catch (err: any) {
             console.error(err);
-            toast.error("Save Failed ❌");
+            const msg = err?.response?.data?.message || err?.message || "Save Failed ❌";
+            toast.error(msg);
         }
     };
 
@@ -953,8 +1130,7 @@ const SalesExpenseDiff: React.FC = () => {
                                 size="small"
                                 sx={{
                                     width: "100%",
-                                    tableLayout: displayColumns.length <= 11 ? "fixed" : "auto",
-                                    minWidth: displayColumns.length > 11 ? displayColumns.length * 120 : undefined,
+                                    tableLayout: useFixedTableLayout ? "fixed" : "auto",
                                 }}
                             >
                                 <TableHead
@@ -977,7 +1153,9 @@ const SalesExpenseDiff: React.FC = () => {
                                                     fontWeight: 600,
                                                     cursor: "pointer",
                                                     whiteSpace: "nowrap",
-                                                    px: 1,
+                                                    overflow: "hidden",
+                                                    textOverflow: "ellipsis",
+                                                    px: 1.25,
                                                     py: 0.9,
                                                 }}
                                                 onClick={(e) => {

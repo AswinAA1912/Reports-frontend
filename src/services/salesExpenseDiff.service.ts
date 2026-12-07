@@ -176,20 +176,38 @@ export const computeItemBags = (item: Record<string, any>): number | string => {
     return "-";
 };
 
+/**
+ * Calculates Actual Coolie for a single Generalinfo item as Bags * Coolie.
+ * Falls back to 1 * Coolie when Bill_Qty > 0 has no pack weight on Product_Name/Bag.
+ */
+export const computeItemActualCoolie = (item: Record<string, any>): number => {
+    const coolieRate = Number(item?.Coolie ?? 0) || 0;
+    if (!coolieRate) return 0;
+    const bags = computeItemBags(item);
+    const bagCount = typeof bags === "number" ? bags : 1;
+    return Number((bagCount * coolieRate).toFixed(2));
+};
+
+export const sanitizeKeySlug = (raw: string): string =>
+    String(raw ?? "")
+        .trim()
+        .replace(/[^a-zA-Z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "");
+
 export const getExpenseAccountColumnKey = (accountName: string): string =>
-    `${EXPENSE_COL_PREFIX}${String(accountName ?? "").trim()}`;
+    `${EXPENSE_COL_PREFIX}${sanitizeKeySlug(accountName)}`;
 
 export const isExpenseAccountColumnKey = (key: string): boolean =>
     String(key ?? "").startsWith(EXPENSE_COL_PREFIX);
 
-export const getExpenseActualColumnKey = (accountName: string): string =>
-    `${EXPENSE_ACTUAL_COL_PREFIX}${String(accountName ?? "").trim()}`;
+export const getExpenseActualColumnKey = (accountNameOrSlug: string): string =>
+    `${EXPENSE_ACTUAL_COL_PREFIX}${sanitizeKeySlug(accountNameOrSlug)}`;
 
 export const isExpenseActualColumnKey = (key: string): boolean =>
     String(key ?? "").startsWith(EXPENSE_ACTUAL_COL_PREFIX);
 
-export const getExpenseDiffColumnKey = (accountName: string): string =>
-    `${EXPENSE_DIFF_COL_PREFIX}${String(accountName ?? "").trim()}`;
+export const getExpenseDiffColumnKey = (accountNameOrSlug: string): string =>
+    `${EXPENSE_DIFF_COL_PREFIX}${sanitizeKeySlug(accountNameOrSlug)}`;
 
 export const isExpenseDiffColumnKey = (key: string): boolean =>
     String(key ?? "").startsWith(EXPENSE_DIFF_COL_PREFIX);
@@ -262,7 +280,7 @@ export const computeExpenseAccountDiff = (
 };
 
 export const getCostCenterColumnKey = (categoryName: string): string =>
-    `${COSTCENTER_COL_PREFIX}${String(categoryName ?? "").trim()}`;
+    `${COSTCENTER_COL_PREFIX}${sanitizeKeySlug(categoryName)}`;
 
 export const isCostCenterColumnKey = (key: string): boolean =>
     String(key ?? "").startsWith(COSTCENTER_COL_PREFIX);
@@ -388,7 +406,7 @@ export const buildSalesExpenseDiffData = (
         itemsByRowKey[rowKey] = items;
 
         const actualCoolie = Number(
-            items.reduce((sum, it) => sum + (Number(it.Coolie ?? 0) || 0), 0).toFixed(2)
+            items.reduce((sum, it) => sum + computeItemActualCoolie(it), 0).toFixed(2)
         );
         const nagalBrokerage = Number(
             items.reduce((sum, it) => sum + (Number(it.NagalBrokerage ?? 0) || 0), 0).toFixed(2)

@@ -158,8 +158,8 @@ describe("Sales Expense Diff Screen & 3-Dataset Service", () => {
   it("calculates Actual Coolie as Bags*Coolie, maps all 3 datasets via Trans_Id, and computes 1% Cash Discount Diff", () => {
     expect(computeSignedExpenseValue(45, 0)).toBe(45);
     expect(computeSignedExpenseValue(0, 45)).toBe(-45);
-    expect(calculateCoolieDiff(135, 45)).toBe(90);
-    expect(calculateCoolieDiff(150, -45)).toBe(195);
+    expect(calculateCoolieDiff(135, 45)).toBe(-90);
+    expect(calculateCoolieDiff(150, -45)).toBe(-195);
     expect(computeItemBags({ Product_Name: "KRISHNA ORID-DHALL 50KG", Bill_Qty: 100 })).toBe(2);
     expect(computeItemBags({ Product_Name: "CYCLE TOOR-DHALL 30KG", Bill_Qty: 90 })).toBe(3);
     expect(
@@ -176,6 +176,7 @@ describe("Sales Expense Diff Screen & 3-Dataset Service", () => {
       ])
     ).toBe(270.66);
     expect(computeExpenseAccountDiff("Cash Discount @ 1%", 270.66, -270.66)).toBe(0);
+    expect(computeExpenseAccountDiff("Cash Discount @ 1%", 1740.3, 0)).toBe(-1740.3);
 
     const datasets = extractOnlineSalesCoolieDatasets({
       data: sampleOnlineSalesCooliePayload,
@@ -192,19 +193,19 @@ describe("Sales Expense Diff Screen & 3-Dataset Service", () => {
     // Bags * Coolie: (2 * 30) + (3 * 25) = 60 + 75 = 135
     expect(inv1.Actual_Coolie).toBe(135);
     expect(inv1.Invoice_Coolie).toBe(45);
-    expect(inv1.Diff).toBe(90);
+    expect(inv1.Diff).toBe(-90);
     expect(inv1[getCostCenterColumnKey("Transport")]).toBe("NEW JRT பேட்டை");
     expect(inv1[getCostCenterColumnKey("Broker")]).toBe("Phone Order");
     // 1% of (100 * 116.02 + 90 * 100) = 1% of 20602 = 206.02
     expect(inv1[getExpenseActualColumnKey("Cash Discount @ 1%")]).toBe(206.02);
     expect(inv1[getExpenseAccountColumnKey("Cash Discount @ 1%")]).toBe(-270.66);
-    expect(inv1[getExpenseDiffColumnKey("Cash Discount @ 1%")]).toBe(-64.64);
+    expect(inv1[getExpenseDiffColumnKey("Cash Discount @ 1%")]).toBe(64.64);
 
     // Second invoice: 300 / 30 = 10 bags * 15 coolie = 150, 1% of (300 * 90.22 = 27066) = 270.66
     const inv2 = built.abstractRows.find((r) => r.Trans_Id === "546929")!;
     expect(inv2.Actual_Coolie).toBe(150);
     expect(inv2.Invoice_Coolie).toBe(-45);
-    expect(inv2.Diff).toBe(195);
+    expect(inv2.Diff).toBe(-195);
     expect(inv2[getExpenseActualColumnKey("Cash Discount @ 1%")]).toBe(270.66);
     expect(inv2[getExpenseAccountColumnKey("Cash Discount @ 1%")]).toBe(-270.66);
     expect(inv2[getExpenseDiffColumnKey("Cash Discount @ 1%")]).toBe(0);
@@ -297,7 +298,8 @@ describe("Sales Expense Diff Screen & 3-Dataset Service", () => {
       expect(screen.getByText("NEW JRT பேட்டை")).toBeInTheDocument();
       expect(screen.getAllByText(/206\.02/).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/-₹270\.66/).length).toBeGreaterThan(0);
-      expect(screen.getAllByText(/-₹64\.64/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/₹64\.64/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/-₹90\.00/).length).toBeGreaterThan(0);
     });
 
     // Save Template with Cash Discount @ 1% enabled

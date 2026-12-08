@@ -62,6 +62,7 @@ import ShetSheetReport from "../reports/Sales/ShetSheetReport";
 import StockDifferenceReport from "../reports/Stock/StockDifferenceReport";
 import TripwiseReport from "../reports/Logistics/TripwiseReport";
 import InwardActivity from "../reports/Purchase/InwardActivity";
+import ConversionReport from "../reports/Stock/ConversionReport";
 
 interface AppRoutingProps {
   setActiveCategory: (category: string) => void;
@@ -101,6 +102,7 @@ const URLSyncHandler: React.FC<{ setActiveCategory: (cat: string) => void }> = (
       "/inward-activity": "Inward Activity",
       "/pendingPurchaseOrder": "Pending Purchase Order",
       "/salesExpenseDiff": "Sales Expense Diff",
+      "/conversionReport": "Conversion Report",
       "/": "Login",
     };
 
@@ -844,6 +846,17 @@ const AppRouting: React.FC<AppRoutingProps> = ({
             <RequireAuth>
               <AppLayout fullWidth>
                 <TripwiseReport />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/conversionReport"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <ConversionReport />
               </AppLayout>
             </RequireAuth>
           }

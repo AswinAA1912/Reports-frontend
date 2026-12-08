@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
     Box,
     Paper,
@@ -16,48 +16,221 @@ import {
     DialogActions,
     IconButton,
     CircularProgress,
-    FormControl,
-    Select,
-    MenuItem,
     ToggleButton,
     ToggleButtonGroup,
     Chip,
+    Alert,
+    Menu,
+    Switch,
+    Tooltip,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
-import PrintIcon from "@mui/icons-material/Print";
 import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
+import FilterListIcon from "@mui/icons-material/FilterList";
+import SettingsIcon from "@mui/icons-material/Settings";
+import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
+import { DndContext, closestCenter } from "@dnd-kit/core";
+import {
+    SortableContext,
+    useSortable,
+    verticalListSortingStrategy,
+    arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import dayjs from "dayjs";
 import PageHeader, { ToggleMode } from "../../Layout/PageHeader";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import { HeaderFilterMenu } from "../../Components/HeaderFilterMenu";
+import { NumericalFilterMenu } from "../../Components/NumericalFilterMenu";
+import { SortableHeaderLabel } from "../../Components/SortableHeaderLabel";
+import CommonPagination from "../../Components/CommonPagination";
+import { useNumericalFilter } from "../../hooks/useNumericalFilter";
+import { exportToPDF } from "../../utils/exportToPDF";
+import { exportToExcel } from "../../utils/exportToExcel";
 import {
     TripwiseReportService,
-    TripAbstractMetrics,
+    TripDetailedDatasets,
     TripSheetExpandedRow,
     DeliveryChallanData,
     StaffAndAssetData,
+    buildTripwiseReportData,
+    buildDeliveryChallanFromTrip,
+    buildStaffAndAssetFromTrip,
 } from "../../services/tripwiseReport.service";
+
+const formatNumber = (value: number, maxDecimals = 2): string =>
+    Number(value || 0).toLocaleString("en-IN", {
+        minimumFractionDigits: maxDecimals > 0 && value % 1 !== 0 ? 2 : 0,
+        maximumFractionDigits: maxDecimals,
+    });
+
+const formatCurrency = (value: number): string =>
+    Number(value || 0).toLocaleString("en-IN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+
+interface TripwiseExpandedColumn {
+    key: string;
+    label: string;
+    width: string;
+    minWidth: number;
+    align: "left" | "center" | "right";
+    enabled: boolean;
+    order: number;
+    numeric?: boolean;
+}
+
+const DEFAULT_FIXED_COL_KEYS = new Set([
+    "sno",
+    "date",
+    "type",
+    "driverName",
+    "tripNo",
+    "staffNamesDisplay",
+    "noOfStops",
+    "vehicleNo",
+    "totalKgs",
+    "startTime",
+    "endTime",
+    "duration",
+    "startKms",
+    "endKms",
+    "distance",
+]);
+
+const INITIAL_EXPANDED_COLUMNS: TripwiseExpandedColumn[] = [
+    { key: "sno", label: "S.No", width: "3.5%", minWidth: 50, align: "left", enabled: true, order: 0 },
+    { key: "date", label: "Date", width: "6.5%", minWidth: 92, align: "left", enabled: true, order: 1 },
+    { key: "type", label: "Type", width: "5.5%", minWidth: 78, align: "left", enabled: true, order: 2 },
+    { key: "driverName", label: "Driver Name", width: "9.5%", minWidth: 120, align: "left", enabled: true, order: 3 },
+    { key: "tripNo", label: "Trip No", width: "6%", minWidth: 72, align: "center", enabled: true, order: 4 },
+    { key: "staffNamesDisplay", label: "Staff Inv.", width: "12%", minWidth: 150, align: "left", enabled: true, order: 5 },
+    { key: "noOfStops", label: "No Of Stops", width: "6%", minWidth: 95, align: "center", enabled: true, order: 6, numeric: true },
+    { key: "vehicleNo", label: "Vehicle", width: "10.5%", minWidth: 140, align: "left", enabled: true, order: 7 },
+    { key: "totalKgs", label: "Total Kgs", width: "7.5%", minWidth: 95, align: "right", enabled: true, order: 8, numeric: true },
+    { key: "startTime", label: "Start Time", width: "6.5%", minWidth: 90, align: "center", enabled: true, order: 9 },
+    { key: "endTime", label: "End Time", width: "6.5%", minWidth: 90, align: "center", enabled: true, order: 10 },
+    { key: "duration", label: "Duration", width: "5%", minWidth: 78, align: "center", enabled: true, order: 11 },
+    { key: "startKms", label: "Start Kms", width: "5%", minWidth: 80, align: "center", enabled: true, order: 12 },
+    { key: "endKms", label: "End Kms", width: "5%", minWidth: 78, align: "center", enabled: true, order: 13 },
+    { key: "distance", label: "Distance", width: "5%", minWidth: 78, align: "center", enabled: true, order: 14 },
+    { key: "invNo", label: "Inv. No", width: "10%", minWidth: 140, align: "left", enabled: false, order: 15 },
+    { key: "voucherType", label: "Voucher Type", width: "10%", minWidth: 140, align: "left", enabled: false, order: 16 },
+    { key: "godownName", label: "Godown", width: "12%", minWidth: 160, align: "left", enabled: false, order: 17 },
+    { key: "staffInvolved", label: "Staff Count", width: "6%", minWidth: 95, align: "center", enabled: false, order: 18, numeric: true },
+    { key: "totalAmount", label: "Total Amount", width: "9%", minWidth: 115, align: "right", enabled: false, order: 19, numeric: true },
+    { key: "narration", label: "Narration", width: "14%", minWidth: 190, align: "left", enabled: false, order: 20 },
+    { key: "createdBy", label: "Created By", width: "9%", minWidth: 120, align: "left", enabled: false, order: 21 },
+];
+
+const SortableColumnItem: React.FC<{
+    column: TripwiseExpandedColumn;
+    showFilter: boolean;
+    onToggle: (key: string) => void;
+}> = ({ column, showFilter, onToggle }) => {
+    const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+        id: column.key,
+    });
+
+    const style = {
+        transform: CSS.Transform.toString(transform),
+        transition,
+    };
+
+    return (
+        <Box
+            ref={setNodeRef}
+            style={style}
+            display="flex"
+            alignItems="center"
+            gap={1}
+            px={1}
+            mb={0.8}
+        >
+            <IconButton
+                size="small"
+                {...listeners}
+                {...attributes}
+                sx={{ cursor: "grab" }}
+                aria-label={`Reorder ${column.label}`}
+            >
+                <DragIndicatorIcon fontSize="small" />
+            </IconButton>
+
+            <Box display="flex" alignItems="center" gap={0.8} sx={{ flex: 1 }}>
+                <Typography fontSize="0.75rem">{column.label}</Typography>
+                {showFilter && (
+                    <Tooltip title="Header filter enabled">
+                        <FilterAltIcon fontSize="small" color="action" />
+                    </Tooltip>
+                )}
+            </Box>
+
+            <Switch
+                size="medium"
+                checked={column.enabled}
+                disabled={column.key === "sno"}
+                onChange={() => onToggle(column.key)}
+                sx={{
+                    "& .MuiSwitch-switchBase.Mui-checked": {
+                        color: "#1E3A8A",
+                    },
+                    "& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track": {
+                        backgroundColor: "#b5b9c4",
+                    },
+                    "& .MuiSwitch-track": {
+                        backgroundColor: "#CBD5E1",
+                    },
+                }}
+            />
+        </Box>
+    );
+};
 
 const TripwiseReport: React.FC = () => {
     const today = dayjs().format("YYYY-MM-DD");
-    const currentMonthStart = dayjs().startOf("month").format("YYYY-MM-DD");
 
     // Toggle Mode: Abstract or Expanded
     const [toggleMode, setToggleMode] = useState<ToggleMode>("Abstract");
 
-    // Filter Drawer States
+    // Expanded Columns State (only the 15 requested columns enabled initially)
+    const [expandedColumns, setExpandedColumns] = useState<TripwiseExpandedColumn[]>(
+        INITIAL_EXPANDED_COLUMNS
+    );
+    const [settingsAnchor, setSettingsAnchor] = useState<null | HTMLElement>(null);
+
+    // Pagination States for Expanded View
+    const [page, setPage] = useState<number>(1);
+    const [rowsPerPage, setRowsPerPage] = useState<number>(100);
+
+    // Filter Drawer States (Day-wise default: today -> today)
     const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
-    const [fromDate, setFromDate] = useState<string>(currentMonthStart);
+    const [fromDate, setFromDate] = useState<string>(today);
     const [toDate, setToDate] = useState<string>(today);
-    const [tempFromDate, setTempFromDate] = useState<string>(currentMonthStart);
+    const [tempFromDate, setTempFromDate] = useState<string>(today);
     const [tempToDate, setTempToDate] = useState<string>(today);
     const [selectedGodown, setSelectedGodown] = useState<string>("All Godown");
     const [tempGodown, setTempGodown] = useState<string>("All Godown");
 
-    // Data States
+    // Header Filter States for Expanded View
+    const [columnFilters, setColumnFilters] = useState<Record<string, string[]>>({});
+    const [headerFilterAnchor, setHeaderFilterAnchor] = useState<null | HTMLElement>(null);
+    const [activeHeaderKey, setActiveHeaderKey] = useState<string | null>(null);
+    const [activeHeaderLabel, setActiveHeaderLabel] = useState<string>("");
+    const [headerDateFrom, setHeaderDateFrom] = useState<string>(today);
+    const [headerDateTo, setHeaderDateTo] = useState<string>(today);
+
+    // Raw API Datasets & Status
     const [loading, setLoading] = useState<boolean>(false);
-    const [abstractData, setAbstractData] = useState<TripAbstractMetrics | null>(null);
-    const [expandedRows, setExpandedRows] = useState<TripSheetExpandedRow[]>([]);
+    const [errorMessage, setErrorMessage] = useState<string | null>(null);
+    const [godownMasterNames, setGodownMasterNames] = useState<string[]>([]);
+    const [datasets, setDatasets] = useState<TripDetailedDatasets>({
+        TripDetails: [],
+        StaffInfo: [],
+    });
 
     // Modal Popup State for Row Click
     const [selectedTrip, setSelectedTrip] = useState<TripSheetExpandedRow | null>(null);
@@ -65,54 +238,165 @@ const TripwiseReport: React.FC = () => {
     const [popupTab, setPopupTab] = useState<"challan" | "staff">("challan");
     const [challanData, setChallanData] = useState<DeliveryChallanData | null>(null);
     const [staffData, setStaffData] = useState<StaffAndAssetData | null>(null);
-    const [popupLoading, setPopupLoading] = useState<boolean>(false);
 
-    // Load Data based on mode and filters
-    const loadReportData = async () => {
+    const loadReportData = useCallback(async () => {
         setLoading(true);
+        setErrorMessage(null);
         try {
-            if (toggleMode === "Abstract") {
-                const abs = await TripwiseReportService.getTripAbstract({
-                    Fromdate: fromDate,
-                    Todate: toDate,
-                });
-                setAbstractData(abs);
-            } else {
-                const exp = await TripwiseReportService.getTripSheetsExpanded({
-                    Fromdate: fromDate,
-                    Todate: toDate,
-                });
-                setExpandedRows(exp);
-            }
-        } catch (err) {
+            const responseData = await TripwiseReportService.getTripDetailedReport({
+                Fromdate: fromDate,
+                Todate: toDate,
+            });
+            setDatasets(responseData);
+        } catch (err: any) {
             console.error("Failed to load tripwise data:", err);
+            setDatasets({ TripDetails: [], StaffInfo: [] });
+            setErrorMessage(
+                err?.response?.data?.message ||
+                err?.message ||
+                "Failed to load Trip Detailed Report data."
+            );
         } finally {
             setLoading(false);
         }
-    };
+    }, [fromDate, toDate]);
 
     useEffect(() => {
         loadReportData();
-    }, [toggleMode, fromDate, toDate, selectedGodown]);
+    }, [loadReportData]);
 
-    // Handle Row Click on Expanded View to open Popup
-    const handleRowClick = async (row: TripSheetExpandedRow) => {
-        setSelectedTrip(row);
-        setDialogOpen(true);
-        setPopupTab("challan");
-        setPopupLoading(true);
-        try {
-            const [ch, st] = await Promise.all([
-                TripwiseReportService.getDeliveryChallanDetails(row.id),
-                TripwiseReportService.getStaffAndAssetDetails(row.id),
-            ]);
-            setChallanData(ch);
-            setStaffData(st);
-        } catch (err) {
-            console.error("Failed to load details for trip:", err);
-        } finally {
-            setPopupLoading(false);
+    useEffect(() => {
+        let active = true;
+        TripwiseReportService.getGodownMaster()
+            .then((names) => {
+                if (active) setGodownMasterNames(names);
+            })
+            .catch((err) => {
+                console.error("Failed to load godown masters:", err);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const { abstractMetrics, expandedRows, godownOptions } = useMemo(
+        () => buildTripwiseReportData(datasets, selectedGodown),
+        [datasets, selectedGodown]
+    );
+
+    const godownDropdownOptions = useMemo(() => {
+        const merged = new Set<string>();
+        godownMasterNames.forEach((g) => {
+            if (g && g !== "All Godown") merged.add(g);
+        });
+        godownOptions.forEach((g) => {
+            if (g && g !== "All Godown") merged.add(g);
+        });
+        return [
+            { label: "All Godown", value: "" },
+            ...Array.from(merged)
+                .sort((a, b) => a.localeCompare(b))
+                .map((name) => ({ label: name, value: name })),
+        ];
+    }, [godownMasterNames, godownOptions]);
+
+    const columnFilteredRows = useMemo(() => {
+        const activeEntries = Object.entries(columnFilters);
+        if (activeEntries.length === 0) return expandedRows;
+        return expandedRows.filter((row) =>
+            activeEntries.every(([key, selected]) => {
+                if (key === "staffNamesDisplay") {
+                    if (selected.length === 0) return false;
+                    if (row.staffNames.length === 0) return selected.includes("-");
+                    return row.staffNames.some((name) => selected.includes(name));
+                }
+                const cellVal = String((row as any)[key] ?? "-");
+                return selected.includes(cellVal);
+            })
+        );
+    }, [expandedRows, columnFilters]);
+
+    const enabledExpandedColumns = useMemo(
+        () =>
+            expandedColumns
+                .filter((c) => c.enabled)
+                .sort((a, b) => a.order - b.order),
+        [expandedColumns]
+    );
+
+    const useFixedTableLayout = useMemo(
+        () =>
+            enabledExpandedColumns.length <= 15 &&
+            enabledExpandedColumns.every((c) => DEFAULT_FIXED_COL_KEYS.has(c.key)),
+        [enabledExpandedColumns]
+    );
+
+    const {
+        sortConfig: numSortConfig,
+        rangeFilter: numRangeFilter,
+        setRangeFilter: setNumRangeFilter,
+        filterAnchor: numFilterAnchor,
+        setFilterAnchor: setNumFilterAnchor,
+        activeHeader: numActiveHeader,
+        getMinMax: getNumMinMax,
+        handleSort: handleNumSort,
+        openFilter: openNumFilter,
+        clearRangeFilter: clearNumRangeFilter,
+        filteredAndSortedData: filteredExpandedRows,
+    } = useNumericalFilter(columnFilteredRows, [
+        "noOfStops",
+        "totalKgs",
+        "staffInvolved",
+        "totalAmount",
+    ]);
+
+    useEffect(() => {
+        setPage(1);
+    }, [fromDate, toDate, selectedGodown, columnFilters, numRangeFilter]);
+
+    const paginatedExpandedRows = useMemo(() => {
+        const startIndex = (page - 1) * rowsPerPage;
+        return filteredExpandedRows.slice(startIndex, startIndex + rowsPerPage);
+    }, [filteredExpandedRows, page, rowsPerPage]);
+
+    const headerFilterOptions = useMemo(() => {
+        if (!activeHeaderKey || activeHeaderKey === "date") return [];
+        const set = new Set<string>();
+        expandedRows.forEach((row) => {
+            if (activeHeaderKey === "staffNamesDisplay") {
+                if (row.staffNames.length === 0) {
+                    set.add("-");
+                } else {
+                    row.staffNames.forEach((n) => set.add(n));
+                }
+            } else {
+                const val = String((row as any)[activeHeaderKey] ?? "-");
+                set.add(val);
+            }
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }, [expandedRows, activeHeaderKey]);
+
+    const handleOpenHeaderFilter = (
+        e: React.MouseEvent<HTMLElement>,
+        key: string,
+        label: string
+    ) => {
+        setActiveHeaderKey(key);
+        setActiveHeaderLabel(label);
+        if (key === "date") {
+            setHeaderDateFrom(fromDate);
+            setHeaderDateTo(toDate);
         }
+        setHeaderFilterAnchor(e.currentTarget);
+    };
+
+    const handleRowClick = (row: TripSheetExpandedRow) => {
+        setSelectedTrip(row);
+        setChallanData(buildDeliveryChallanFromTrip(row));
+        setStaffData(buildStaffAndAssetFromTrip(row));
+        setPopupTab("challan");
+        setDialogOpen(true);
     };
 
     const handleApplyFilters = () => {
@@ -122,22 +406,137 @@ const TripwiseReport: React.FC = () => {
         setDrawerOpen(false);
     };
 
-    // Styling themes
+    const buildAbstractExportData = () => {
+        const headers = ["Metric", "Trips", "Value / Tonnage"];
+        const rows: any[][] = [
+            [
+                "Inventory Trip Sheet Tonnage",
+                abstractMetrics.inventoryTrips,
+                `${formatNumber(abstractMetrics.inventoryTripSheetTonnage)} kg`,
+            ],
+            [
+                "Material Inwards",
+                abstractMetrics.materialInwardsTrips,
+                `${formatNumber(abstractMetrics.materialInwardsTonnage)} kg`,
+            ],
+            [
+                "Other Godown",
+                abstractMetrics.otherGodownTrips,
+                `${formatNumber(abstractMetrics.otherGodownTonnage)} kg`,
+            ],
+            [
+                "Sales Trip Sheet Tonnage",
+                abstractMetrics.salesTrips,
+                `${formatNumber(abstractMetrics.salesTripSheetTonnage)} kg`,
+            ],
+            [
+                "Total Tonnage",
+                abstractMetrics.totalTrips,
+                `${formatNumber(abstractMetrics.totalTonnage)} kg`,
+            ],
+            ["Total Trips", "-", abstractMetrics.totalTrips],
+            ["Total Line Items", "-", abstractMetrics.totalItems],
+            ["Total Stock Value", "-", `Rs. ${formatCurrency(abstractMetrics.totalAmount)}`],
+            [
+                "Total Distance",
+                "-",
+                abstractMetrics.totalDistanceKm > 0
+                    ? `${formatNumber(abstractMetrics.totalDistanceKm)} km`
+                    : "0 km",
+            ],
+            [
+                "Total Staff Involved",
+                "-",
+                `${abstractMetrics.totalStaffInvolved}${abstractMetrics.totalStaffAssignments > 0
+                    ? ` (${abstractMetrics.totalStaffAssignments} entries)`
+                    : ""
+                }`,
+            ],
+            ["Total Durations (Sum)", "-", abstractMetrics.totalDuration],
+            ["Total Trip Cost", "-", abstractMetrics.totalTripCost],
+            ["Average Cost per Tonnage", "-", abstractMetrics.averageCostPerTonnage],
+        ];
+        return { headers, rows };
+    };
+
+    const buildExpandedExportData = () => {
+        const headers = enabledExpandedColumns.map((col) => col.label);
+        const rows = filteredExpandedRows.map((row, idx) =>
+            enabledExpandedColumns.map((col) => {
+                if (col.key === "sno") return idx + 1;
+                if (col.key === "totalKgs") return formatNumber(row.totalKgs);
+                if (col.key === "totalAmount") return formatCurrency(row.totalAmount);
+                return (row as any)[col.key] ?? "-";
+            })
+        );
+        return { headers, rows };
+    };
+
+    const handleExportExcel = () => {
+        if (toggleMode === "Abstract") {
+            const { headers, rows } = buildAbstractExportData();
+            exportToExcel(`Tripwise Report Abstract (${fromDate} to ${toDate})`, headers, rows);
+            return;
+        }
+        const { headers, rows } = buildExpandedExportData();
+        exportToExcel(`Tripwise Report Expanded (${fromDate} to ${toDate})`, headers, rows);
+    };
+
+    const handleExportPDF = async () => {
+        if (toggleMode === "Abstract") {
+            const { headers, rows } = buildAbstractExportData();
+            await exportToPDF(`Tripwise Report Abstract (${fromDate} to ${toDate})`, headers, rows);
+            return;
+        }
+        const { headers, rows } = buildExpandedExportData();
+        await exportToPDF(`Tripwise Report Expanded (${fromDate} to ${toDate})`, headers, rows);
+    };
+
     const themeNavy = "#1E3A8A";
     const borderStyle = "1px solid #cbd5e1";
 
     return (
-        <Box sx={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", bgcolor: "#f8fafc", overflow: "hidden" }}>
-            {/* Header with Abstract / Expanded toggle */}
+        <Box
+            sx={{
+                width: "100%",
+                height: "100%",
+                display: "flex",
+                flexDirection: "column",
+                bgcolor: "#f8fafc",
+                overflow: "hidden",
+            }}
+        >
+            {/* Header with Abstract / Expanded toggle, Export PDF/Excel & Column Settings */}
             <PageHeader
                 toggleMode={toggleMode}
                 onToggleChange={(mode: ToggleMode) => setToggleMode(mode)}
                 abstractLabel="Abstract"
                 expandedLabel="Expanded"
                 parentReportName="TRIPWISE REPORT"
+                onExportPDF={handleExportPDF}
+                onExportExcel={handleExportExcel}
+                settingsSlot={
+                    toggleMode === "Expanded" ? (
+                        <Tooltip title="Column Settings">
+                            <IconButton
+                                size="small"
+                                aria-label="Column Settings"
+                                onClick={(e) => setSettingsAnchor(e.currentTarget)}
+                                sx={{
+                                    height: 24,
+                                    width: 24,
+                                    backgroundColor: "#fff",
+                                    borderRadius: 0.5,
+                                }}
+                            >
+                                <SettingsIcon sx={{ fontSize: 18 }} />
+                            </IconButton>
+                        </Tooltip>
+                    ) : undefined
+                }
             />
 
-            {/* Filter Drawer with From Date, To Date & Godown Dropdown */}
+            {/* Filter Drawer with From Date, To Date & Searchable Godown Master Dropdown */}
             <ReportFilterDrawer
                 open={drawerOpen}
                 onToggle={() => {
@@ -155,80 +554,157 @@ const TripwiseReport: React.FC = () => {
                 onFromDateChange={setTempFromDate}
                 toDate={tempToDate}
                 onToDateChange={setTempToDate}
+                dropdownLabel="Godown Filter"
+                dropdownValue={tempGodown === "All Godown" ? "" : tempGodown}
+                dropdownOptions={godownDropdownOptions}
+                dropdownSearchable={true}
+                onDropdownChange={(val) => setTempGodown(val ? String(val) : "All Godown")}
                 onApply={handleApplyFilters}
-            >
-                <Box sx={{ mt: 2 }}>
-                    <Typography sx={{ fontWeight: 700, color: themeNavy, fontSize: "0.85rem", mb: 0.8 }}>
-                        Godown Filter
-                    </Typography>
-                    <FormControl size="small" fullWidth>
-                        <Select
-                            value={tempGodown}
-                            onChange={(e) => setTempGodown(e.target.value)}
-                            sx={{ bgcolor: "#fff", fontSize: "0.82rem" }}
-                        >
-                            <MenuItem value="All Godown">All Godown</MenuItem>
-                            <MenuItem value="Main Godown">Main Godown</MenuItem>
-                            <MenuItem value="Smt Mill">Smt Mill</MenuItem>
-                            <MenuItem value="Internal Transfer Godown">Internal Transfer Godown</MenuItem>
-                        </Select>
-                    </FormControl>
-                </Box>
-            </ReportFilterDrawer>
+            />
 
             {/* Main Content Area */}
-            <Box sx={{ flex: 1, minHeight: 0, p: 2, display: "flex", flexDirection: "column", overflow: "auto" }}>
+            <Box
+                sx={{
+                    flex: 1,
+                    minHeight: 0,
+                    p: 1.5,
+                    display: "flex",
+                    flexDirection: "column",
+                    overflowY: "auto",
+                    overflowX: "hidden",
+                }}
+            >
+                {errorMessage && (
+                    <Alert severity="error" sx={{ mb: 1.5 }} onClose={() => setErrorMessage(null)}>
+                        {errorMessage}
+                    </Alert>
+                )}
+
                 {loading ? (
-                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100%" }}>
+                    <Box
+                        sx={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            height: "100%",
+                        }}
+                    >
                         <CircularProgress size={32} />
                     </Box>
                 ) : toggleMode === "Abstract" ? (
-                    /* ================= 1. ABSTRACT VIEW (Matches Excel Content) ================= */
-                    <Box sx={{ maxWidth: 650, mx: "auto", width: "100%", display: "flex", flexDirection: "column", gap: 3 }}>
-                        <Paper sx={{ border: borderStyle, borderRadius: 1.5, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
-                            {/* Godown Title */}
-                            <Box sx={{ bgcolor: themeNavy, color: "#fff", py: 1.2, textAlign: "center", fontWeight: 700, fontSize: "1rem" }}>
-                                {selectedGodown}
+                    /* ================= 1. ABSTRACT VIEW ================= */
+                    <Box
+                        sx={{
+                            maxWidth: 680,
+                            mx: "auto",
+                            width: "100%",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 2.5,
+                        }}
+                    >
+                        <Paper
+                            sx={{
+                                border: borderStyle,
+                                borderRadius: 1.5,
+                                overflow: "hidden",
+                                boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
+                            }}
+                        >
+                            <Box
+                                sx={{
+                                    bgcolor: themeNavy,
+                                    color: "#fff",
+                                    py: 1.1,
+                                    px: 2,
+                                    display: "flex",
+                                    justifyContent: "space-between",
+                                    alignItems: "center",
+                                }}
+                            >
+                                <Typography sx={{ fontWeight: 700, fontSize: "1rem" }}>
+                                    {selectedGodown}
+                                </Typography>
+                                <Typography sx={{ fontSize: "0.78rem", opacity: 0.9 }}>
+                                    {dayjs(fromDate).format("DD-MM-YYYY")} to{" "}
+                                    {dayjs(toDate).format("DD-MM-YYYY")}
+                                </Typography>
                             </Box>
 
                             <Table size="small">
                                 <TableBody>
                                     <TableRow sx={{ bgcolor: "#f1f5f9" }}>
-                                        <TableCell sx={{ fontWeight: 700, fontSize: "0.85rem" }}>Inventory Trip Sheet Tonnage</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 700, fontSize: "0.85rem" }}>
-                                            {abstractData?.inventoryTripSheetTonnage.toLocaleString() || "110,735.00"}
+                                        <TableCell sx={{ fontWeight: 700, fontSize: "0.85rem" }}>
+                                            Inventory Trip Sheet Tonnage ({abstractMetrics.inventoryTrips} trips)
+                                        </TableCell>
+                                        <TableCell
+                                            align="right"
+                                            sx={{ fontWeight: 700, fontSize: "0.85rem" }}
+                                        >
+                                            {formatNumber(abstractMetrics.inventoryTripSheetTonnage)} kg
                                         </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ pl: 4, fontSize: "0.82rem", color: "#475569" }}>Material Inwards</TableCell>
+                                        <TableCell sx={{ pl: 4, fontSize: "0.82rem", color: "#475569" }}>
+                                            Material Inwards ({abstractMetrics.materialInwardsTrips} trips)
+                                        </TableCell>
                                         <TableCell align="right" sx={{ fontSize: "0.82rem" }}>
-                                            {abstractData?.materialInwardsTonnage.toLocaleString() || "57,430.00"}
+                                            {formatNumber(abstractMetrics.materialInwardsTonnage)} kg
                                         </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ pl: 4, fontSize: "0.82rem", color: "#475569" }}>Other Godown</TableCell>
+                                        <TableCell sx={{ pl: 4, fontSize: "0.82rem", color: "#475569" }}>
+                                            Other Godown ({abstractMetrics.otherGodownTrips} trips)
+                                        </TableCell>
                                         <TableCell align="right" sx={{ fontSize: "0.82rem" }}>
-                                            {abstractData?.otherGodownTonnage.toLocaleString() || "53,305.00"}
+                                            {formatNumber(abstractMetrics.otherGodownTonnage)} kg
                                         </TableCell>
                                     </TableRow>
                                     <TableRow sx={{ bgcolor: "#f1f5f9" }}>
-                                        <TableCell sx={{ fontWeight: 700, fontSize: "0.85rem" }}>Sales Trip Sheet Tonnage</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 700, fontSize: "0.85rem" }}>
-                                            {abstractData?.salesTripSheetTonnage.toLocaleString() || "38,244.00"}
+                                        <TableCell sx={{ fontWeight: 700, fontSize: "0.85rem" }}>
+                                            Sales Trip Sheet Tonnage ({abstractMetrics.salesTrips} trips)
+                                        </TableCell>
+                                        <TableCell
+                                            align="right"
+                                            sx={{ fontWeight: 700, fontSize: "0.85rem" }}
+                                        >
+                                            {formatNumber(abstractMetrics.salesTripSheetTonnage)} kg
                                         </TableCell>
                                     </TableRow>
                                     <TableRow sx={{ bgcolor: "#e2e8f0" }}>
-                                        <TableCell sx={{ fontWeight: 800, fontSize: "0.9rem", color: themeNavy }}>Total Tonnage</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 800, fontSize: "0.9rem", color: themeNavy }}>
-                                            {abstractData?.totalTonnage.toLocaleString() || "148,979.00"}
+                                        <TableCell
+                                            sx={{
+                                                fontWeight: 800,
+                                                fontSize: "0.9rem",
+                                                color: themeNavy,
+                                            }}
+                                        >
+                                            Total Tonnage ({abstractMetrics.totalTrips} trips)
+                                        </TableCell>
+                                        <TableCell
+                                            align="right"
+                                            sx={{
+                                                fontWeight: 800,
+                                                fontSize: "0.9rem",
+                                                color: themeNavy,
+                                            }}
+                                        >
+                                            {formatNumber(abstractMetrics.totalTonnage)} kg
                                         </TableCell>
                                     </TableRow>
                                 </TableBody>
                             </Table>
                         </Paper>
 
-                        {/* Separate Table: Additional Summary */}
-                        <Paper sx={{ border: borderStyle, borderRadius: 1.5, overflow: "hidden", boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
+                        {/* Additional Summary Table */}
+                        <Paper
+                            sx={{
+                                border: borderStyle,
+                                borderRadius: 1.5,
+                                overflow: "hidden",
+                                boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
+                            }}
+                        >
                             <Box sx={{ bgcolor: themeNavy, color: "#fff", py: 1, px: 2 }}>
                                 <Typography sx={{ fontWeight: 700, fontSize: "0.92rem" }}>
                                     Additional Summary
@@ -238,42 +714,99 @@ const TripwiseReport: React.FC = () => {
                             <Table size="small">
                                 <TableHead>
                                     <TableRow sx={{ bgcolor: "#f1f5f9" }}>
-                                        <TableCell sx={{ fontWeight: 700, fontSize: "0.82rem" }}>Inventory Trip Overview</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 700, fontSize: "0.82rem" }}>Value</TableCell>
+                                        <TableCell sx={{ fontWeight: 700, fontSize: "0.82rem" }}>
+                                            Inventory Trip Overview
+                                        </TableCell>
+                                        <TableCell
+                                            align="right"
+                                            sx={{ fontWeight: 700, fontSize: "0.82rem" }}
+                                        >
+                                            Value
+                                        </TableCell>
                                     </TableRow>
                                 </TableHead>
                                 <TableBody>
                                     <TableRow>
                                         <TableCell sx={{ fontSize: "0.82rem" }}>Total Trips</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 600 }}>{abstractData?.totalTrips || 46}</TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                            {abstractMetrics.totalTrips.toLocaleString("en-IN")}
+                                        </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>Total Trip Tonnage</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 600 }}>{abstractData?.totalTonnage.toLocaleString() || "148,979.00"}</TableCell>
+                                        <TableCell sx={{ fontSize: "0.82rem" }}>
+                                            Total Trip Tonnage
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                            {formatNumber(abstractMetrics.totalTonnage)} kg
+                                        </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>No Of Stops</TableCell>
-                                        <TableCell align="right">{abstractData?.noOfStops || "-"}</TableCell>
+                                        <TableCell sx={{ fontSize: "0.82rem" }}>
+                                            Total Line Items
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 600 }}>
+                                            {abstractMetrics.totalItems.toLocaleString("en-IN")}
+                                        </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>Total Distance</TableCell>
-                                        <TableCell align="right">{abstractData?.totalDistanceKm || "-"}</TableCell>
+                                        <TableCell sx={{ fontSize: "0.82rem" }}>
+                                            Total Stock Value
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 600 }}>
+                                            ₹{formatCurrency(abstractMetrics.totalAmount)}
+                                        </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>Total Staff involved</TableCell>
-                                        <TableCell align="right">{abstractData?.totalStaffInvolved || "-"}</TableCell>
+                                        <TableCell sx={{ fontSize: "0.82rem" }}>
+                                            Total Distance
+                                        </TableCell>
+                                        <TableCell align="right">
+                                            {abstractMetrics.totalDistanceKm > 0
+                                                ? `${formatNumber(abstractMetrics.totalDistanceKm)} km`
+                                                : "0 km"}
+                                        </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem", color: "#b91c1c", fontWeight: 600 }}>Total Durations (Sum or Avg)</TableCell>
-                                        <TableCell align="right" sx={{ color: "#b91c1c" }}>{abstractData?.totalDuration || "-"}</TableCell>
+                                        <TableCell sx={{ fontSize: "0.82rem" }}>
+                                            Total Staff Involved
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 600 }}>
+                                            {abstractMetrics.totalStaffInvolved.toLocaleString("en-IN")}
+                                            {abstractMetrics.totalStaffAssignments > 0
+                                                ? ` (${abstractMetrics.totalStaffAssignments.toLocaleString("en-IN")} entries)`
+                                                : ""}
+                                        </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>Total Trip Cost</TableCell>
-                                        <TableCell align="right">{abstractData?.totalTripCost || "-"}</TableCell>
+                                        <TableCell
+                                            sx={{
+                                                fontSize: "0.82rem",
+                                            }}
+                                        >
+                                            Total Durations (Sum)
+                                        </TableCell>
+                                        <TableCell
+                                            align="right"
+
+                                        >
+                                            {abstractMetrics.totalDuration}
+                                        </TableCell>
                                     </TableRow>
                                     <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>Average Cost per Tonnage</TableCell>
-                                        <TableCell align="right">{abstractData?.averageCostPerTonnage || "-"}</TableCell>
+                                        <TableCell sx={{ fontSize: "0.82rem" }}>
+                                            Total Trip Cost
+                                        </TableCell>
+                                        <TableCell align="right">
+                                            {abstractMetrics.totalTripCost}
+                                        </TableCell>
+                                    </TableRow>
+                                    <TableRow>
+                                        <TableCell sx={{ fontSize: "0.82rem" }}>
+                                            Average Cost per Tonnage
+                                        </TableCell>
+                                        <TableCell align="right">
+                                            {abstractMetrics.averageCostPerTonnage}
+                                        </TableCell>
                                     </TableRow>
                                 </TableBody>
                             </Table>
@@ -281,95 +814,355 @@ const TripwiseReport: React.FC = () => {
                     </Box>
                 ) : (
                     /* ================= 2. EXPANDED VIEW (Trip Sheets Grid) ================= */
-                    <TableContainer component={Paper} sx={{ flex: 1, minHeight: 0, border: borderStyle, borderRadius: 1.5, overflow: "auto" }}>
-                        <Table size="small" stickyHeader>
-                            <TableHead>
-                                <TableRow>
-                                    <TableCell colSpan={15} sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, textAlign: "center", py: 0.8, fontSize: "0.9rem" }}>
-                                        Trip Sheets ({expandedRows.length} Trips) - Click Row to View Details
-                                    </TableCell>
-                                </TableRow>
-                                <TableRow>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem", py: 0.8 }}>S.No</TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Date</TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Type</TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Driver Name</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Trip No</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Staff Inv.</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>No Of Stops</TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Vehicle</TableCell>
-                                    <TableCell align="right" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Total Kgs</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Start Time</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>End Time</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Duration</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Start Kms</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>End Kms</TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.75rem" }}>Distance</TableCell>
-                                </TableRow>
-                            </TableHead>
-                            <TableBody>
-                                {expandedRows.map((row, idx) => (
-                                    <TableRow
-                                        key={row.id}
-                                        hover
-                                        onClick={() => handleRowClick(row)}
-                                        sx={{
-                                            cursor: "pointer",
-                                            bgcolor: idx % 2 === 0 ? "#ffffff" : "#f8fafc",
-                                            "&:hover": { bgcolor: "#eff6ff" },
-                                        }}
-                                    >
-                                        <TableCell sx={{ fontSize: "0.78rem" }}>{row.sNo}</TableCell>
-                                        <TableCell sx={{ fontSize: "0.78rem" }}>{row.date}</TableCell>
-                                        <TableCell sx={{ fontSize: "0.78rem" }}>
-                                            <Chip
-                                                size="small"
-                                                label={row.type}
-                                                sx={{
-                                                    height: 20,
-                                                    fontSize: "0.68rem",
-                                                    bgcolor: row.type === "Sales" ? "#dcfce7" : "#e0e7ff",
-                                                    color: row.type === "Sales" ? "#15803d" : "#3730a3",
-                                                    fontWeight: 700,
-                                                }}
-                                            />
+                    <Box
+                        sx={{
+                            flex: 1,
+                            minHeight: 0,
+                            display: "flex",
+                            flexDirection: "column",
+                            width: "100%",
+                        }}
+                    >
+                        <TableContainer
+                            component={Paper}
+                            sx={{
+                                flex: 1,
+                                minHeight: 0,
+                                border: borderStyle,
+                                borderRadius: 1.5,
+                                overflowY: "auto",
+                                overflowX: useFixedTableLayout ? "hidden" : "auto",
+                                width: "100%",
+                            }}
+                        >
+                            <Table
+                                size="small"
+                                stickyHeader
+                                sx={{
+                                    width: useFixedTableLayout ? "100%" : "max-content",
+                                    minWidth: "100%",
+                                    tableLayout: useFixedTableLayout ? "fixed" : "auto",
+                                    "& th, & td": {
+                                        px: useFixedTableLayout ? 0.5 : 1.2,
+                                        boxSizing: "border-box",
+                                        wordBreak: useFixedTableLayout ? "break-word" : "normal",
+                                    },
+                                    "& th": {
+                                        whiteSpace: useFixedTableLayout ? "normal" : "nowrap",
+                                    },
+                                }}
+                            >
+                                <TableHead>
+                                    <TableRow>
+                                        <TableCell
+                                            colSpan={enabledExpandedColumns.length}
+                                            sx={{
+                                                bgcolor: themeNavy,
+                                                color: "#fff",
+                                                fontWeight: 700,
+                                                textAlign: "center",
+                                                py: 0.75,
+                                                fontSize: "0.85rem",
+                                            }}
+                                        >
+                                            Trip Sheets ({filteredExpandedRows.length} Trips)
                                         </TableCell>
-                                        <TableCell sx={{ fontSize: "0.78rem", fontWeight: 600 }}>{row.driverName}</TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.tripNo}</TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.staffInvolved}</TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.noOfStops}</TableCell>
-                                        <TableCell sx={{ fontSize: "0.78rem", fontWeight: 600 }}>{row.vehicleNo}</TableCell>
-                                        <TableCell align="right" sx={{ fontSize: "0.78rem", fontWeight: 700, color: themeNavy }}>
-                                            {row.totalKgs.toLocaleString()}
-                                        </TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.startTime}</TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.endTime}</TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.duration}</TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.startKms}</TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.endKms}</TableCell>
-                                        <TableCell align="center" sx={{ fontSize: "0.78rem" }}>{row.distance}</TableCell>
                                     </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    </TableContainer>
+                                    <TableRow>
+                                        {enabledExpandedColumns.map((col) => {
+                                            const headerSizingSx = useFixedTableLayout
+                                                ? { width: col.width }
+                                                : { minWidth: col.minWidth, whiteSpace: "nowrap" as const };
+                                            if (col.key === "sno") {
+                                                return (
+                                                    <TableCell
+                                                        key={col.key}
+                                                        align={col.align}
+                                                        sx={{
+                                                            bgcolor: themeNavy,
+                                                            color: "#fff",
+                                                            fontWeight: 700,
+                                                            fontSize: "0.7rem",
+                                                            py: 0.7,
+                                                            ...headerSizingSx,
+                                                        }}
+                                                    >
+                                                        {col.label}
+                                                    </TableCell>
+                                                );
+                                            }
+                                            return (
+                                                <TableCell
+                                                    key={col.key}
+                                                    align={col.align}
+                                                    onClick={(e) => {
+                                                        if (col.numeric) {
+                                                            openNumFilter(e, col.key);
+                                                        } else {
+                                                            handleOpenHeaderFilter(e, col.key, col.label);
+                                                        }
+                                                    }}
+                                                    sx={{
+                                                        bgcolor: themeNavy,
+                                                        color: "#fff",
+                                                        fontWeight: 700,
+                                                        fontSize: "0.7rem",
+                                                        cursor: "pointer",
+                                                        userSelect: "none",
+                                                        ...headerSizingSx,
+                                                        "& > .MuiBox-root": {
+                                                            justifyContent:
+                                                                col.align === "center"
+                                                                    ? "center"
+                                                                    : col.align === "right"
+                                                                        ? "flex-end"
+                                                                        : "flex-start",
+                                                        },
+                                                    }}
+                                                >
+                                                    {col.numeric ? (
+                                                        <SortableHeaderLabel
+                                                            label={col.label}
+                                                            columnKey={col.key}
+                                                            sortConfig={numSortConfig}
+                                                            onSort={handleNumSort}
+                                                            onOpenFilter={(e) => openNumFilter(e, col.key)}
+                                                        />
+                                                    ) : (
+                                                        <Box
+                                                            sx={{
+                                                                display: "inline-flex",
+                                                                alignItems: "center",
+                                                                gap: 0.3,
+                                                            }}
+                                                        >
+                                                            <span>{col.label}</span>
+                                                            {(columnFilters[col.key] !== undefined ||
+                                                                (col.key === "date" &&
+                                                                    (fromDate !== today || toDate !== today))) && (
+                                                                    <FilterListIcon sx={{ fontSize: 13, color: "#93c5fd" }} />
+                                                                )}
+                                                        </Box>
+                                                    )}
+                                                </TableCell>
+                                            );
+                                        })}
+                                    </TableRow>
+                                </TableHead>
+                                <TableBody>
+                                    {paginatedExpandedRows.length === 0 ? (
+                                        <TableRow>
+                                            <TableCell
+                                                colSpan={enabledExpandedColumns.length}
+                                                align="center"
+                                                sx={{ py: 4, color: "#64748b", fontSize: "0.85rem" }}
+                                            >
+                                                No trip records found for the selected filters.
+                                            </TableCell>
+                                        </TableRow>
+                                    ) : (
+                                        paginatedExpandedRows.map((row, idx) => (
+                                            <TableRow
+                                                key={row.id}
+                                                hover
+                                                onClick={() => handleRowClick(row)}
+                                                sx={{
+                                                    cursor: "pointer",
+                                                    bgcolor: idx % 2 === 0 ? "#ffffff" : "#f8fafc",
+                                                    "&:hover": { bgcolor: "#eff6ff" },
+                                                }}
+                                            >
+                                                {enabledExpandedColumns.map((col) => {
+                                                    switch (col.key) {
+                                                        case "sno":
+                                                            return (
+                                                                <TableCell key={col.key} sx={{ fontSize: "0.74rem" }}>
+                                                                    {(page - 1) * rowsPerPage + idx + 1}
+                                                                </TableCell>
+                                                            );
+                                                        case "type":
+                                                            return (
+                                                                <TableCell key={col.key} sx={{ fontSize: "0.74rem" }}>
+                                                                    <Chip
+                                                                        size="small"
+                                                                        label={row.type}
+                                                                        sx={{
+                                                                            height: 20,
+                                                                            fontSize: "0.66rem",
+                                                                            bgcolor: row.type === "Sales" ? "#dcfce7" : "#e0e7ff",
+                                                                            color: row.type === "Sales" ? "#15803d" : "#3730a3",
+                                                                            fontWeight: 700,
+                                                                        }}
+                                                                    />
+                                                                </TableCell>
+                                                            );
+                                                        case "driverName":
+                                                        case "tripNo":
+                                                        case "vehicleNo":
+                                                            return (
+                                                                <TableCell
+                                                                    key={col.key}
+                                                                    align={col.align}
+                                                                    sx={{ fontSize: "0.74rem", fontWeight: 600 }}
+                                                                >
+                                                                    {(row as any)[col.key]}
+                                                                </TableCell>
+                                                            );
+                                                        case "totalKgs":
+                                                            return (
+                                                                <TableCell
+                                                                    key={col.key}
+                                                                    align="right"
+                                                                    sx={{ fontSize: "0.75rem", fontWeight: 700, color: themeNavy }}
+                                                                >
+                                                                    {formatNumber(row.totalKgs)}
+                                                                </TableCell>
+                                                            );
+                                                        case "totalAmount":
+                                                            return (
+                                                                <TableCell key={col.key} align="right" sx={{ fontSize: "0.74rem" }}>
+                                                                    ₹{formatCurrency(row.totalAmount)}
+                                                                </TableCell>
+                                                            );
+                                                        case "noOfStops":
+                                                        case "staffInvolved":
+                                                            return (
+                                                                <TableCell key={col.key} align={col.align} sx={{ fontSize: "0.74rem" }}>
+                                                                    {(row as any)[col.key]}
+                                                                </TableCell>
+                                                            );
+                                                        default:
+                                                            return (
+                                                                <TableCell
+                                                                    key={col.key}
+                                                                    align={col.align}
+                                                                    sx={{
+                                                                        fontSize: "0.72rem",
+                                                                        minWidth: useFixedTableLayout ? undefined : col.minWidth,
+                                                                        whiteSpace: useFixedTableLayout
+                                                                            ? undefined
+                                                                            : col.key === "narration"
+                                                                                ? "normal"
+                                                                                : "nowrap",
+                                                                    }}
+                                                                >
+                                                                    {(row as any)[col.key] ?? "-"}
+                                                                </TableCell>
+                                                            );
+                                                    }
+                                                })}
+                                            </TableRow>
+                                        ))
+                                    )}
+                                </TableBody>
+                            </Table>
+                        </TableContainer>
+
+                        {/* Header Filter Menu (Date & Text Columns) */}
+                        <HeaderFilterMenu
+                            anchorEl={headerFilterAnchor}
+                            open={Boolean(headerFilterAnchor)}
+                            onClose={() => setHeaderFilterAnchor(null)}
+                            columnKey={activeHeaderKey}
+                            columnLabel={activeHeaderLabel}
+                            options={headerFilterOptions}
+                            selectedValues={
+                                activeHeaderKey ? columnFilters[activeHeaderKey] : undefined
+                            }
+                            onFilterChange={(newSelected) => {
+                                if (!activeHeaderKey) return;
+                                setColumnFilters((prev) => {
+                                    const copy = { ...prev };
+                                    if (newSelected === undefined) {
+                                        delete copy[activeHeaderKey];
+                                    } else {
+                                        copy[activeHeaderKey] = newSelected;
+                                    }
+                                    return copy;
+                                });
+                            }}
+                            isDateColumn={activeHeaderKey === "date"}
+                            dateFrom={headerDateFrom}
+                            dateTo={headerDateTo}
+                            onDateChange={({ from, to }) => {
+                                setHeaderDateFrom(from);
+                                setHeaderDateTo(to);
+                            }}
+                            onApplyDate={() => {
+                                if (headerDateFrom) {
+                                    setFromDate(headerDateFrom);
+                                    setTempFromDate(headerDateFrom);
+                                }
+                                if (headerDateTo) {
+                                    setToDate(headerDateTo);
+                                    setTempToDate(headerDateTo);
+                                }
+                                setHeaderFilterAnchor(null);
+                            }}
+                        />
+
+                        {/* Numerical Filter Menu (Staff Inv. & Total Kgs) */}
+                        <NumericalFilterMenu
+                            anchorEl={numFilterAnchor}
+                            open={Boolean(numFilterAnchor)}
+                            onClose={() => setNumFilterAnchor(null)}
+                            activeHeader={numActiveHeader}
+                            min={numActiveHeader ? getNumMinMax(numActiveHeader).min : 0}
+                            max={numActiveHeader ? getNumMinMax(numActiveHeader).max : 100}
+                            rangeFilter={numRangeFilter}
+                            onRangeChange={(key, range) =>
+                                setNumRangeFilter((prev) => ({ ...prev, [key]: range }))
+                            }
+                            onClear={clearNumRangeFilter}
+                        />
+
+                        <CommonPagination
+                            totalRows={filteredExpandedRows.length}
+                            page={page}
+                            rowsPerPage={rowsPerPage}
+                            onPageChange={setPage}
+                            onRowsPerPageChange={(rows) => {
+                                setRowsPerPage(rows);
+                                setPage(1);
+                            }}
+                        />
+                    </Box>
                 )}
             </Box>
 
-            {/* ================= 3. DRILL-DOWN MODAL POPUP (Challan Details & Staff Details Toggle) ================= */}
+            {/* ================= 3. DRILL-DOWN MODAL POPUP (Delivery Challan & Staff Details) ================= */}
             <Dialog
                 open={dialogOpen}
                 onClose={() => setDialogOpen(false)}
-                maxWidth="md"
+                maxWidth={false}
                 fullWidth
-                PaperProps={{ sx: { borderRadius: 2, minHeight: 550 } }}
+                PaperProps={{
+                    sx: {
+                        borderRadius: 2,
+                        minHeight: 650,
+                        height: "92vh",
+                        maxHeight: "92vh",
+                        width: "96vw",
+                        maxWidth: 1460,
+                        display: "flex",
+                        flexDirection: "column",
+                    },
+                }}
             >
-                <DialogTitle sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", bgcolor: "#f8fafc", py: 1.2, borderBottom: borderStyle }}>
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
+                <DialogTitle
+                    sx={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        bgcolor: "#f8fafc",
+                        py: 1.2,
+                        borderBottom: borderStyle,
+                    }}
+                >
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
                         <Typography sx={{ fontWeight: 800, color: themeNavy, fontSize: "1rem" }}>
-                            Trip Details: {selectedTrip?.vehicleNo} (Trip #{selectedTrip?.tripNo})
+                            Trip Details: {selectedTrip?.invNo} ({selectedTrip?.vehicleNo})
                         </Typography>
-                        {/* Popup Toggle between Challan Details & Staff Details */}
                         <ToggleButtonGroup
                             value={popupTab}
                             exclusive
@@ -377,11 +1170,17 @@ const TripwiseReport: React.FC = () => {
                             onChange={(_, val) => val && setPopupTab(val)}
                             sx={{ height: 28 }}
                         >
-                            <ToggleButton value="challan" sx={{ textTransform: "none", fontSize: "0.75rem", px: 1.5, fontWeight: 700 }}>
+                            <ToggleButton
+                                value="challan"
+                                sx={{ textTransform: "none", fontSize: "0.75rem", px: 1.5, fontWeight: 700 }}
+                            >
                                 <ReceiptLongOutlinedIcon sx={{ fontSize: 16, mr: 0.5 }} />
                                 Delivery Challan
                             </ToggleButton>
-                            <ToggleButton value="staff" sx={{ textTransform: "none", fontSize: "0.75rem", px: 1.5, fontWeight: 700 }}>
+                            <ToggleButton
+                                value="staff"
+                                sx={{ textTransform: "none", fontSize: "0.75rem", px: 1.5, fontWeight: 700 }}
+                            >
                                 <BadgeOutlinedIcon sx={{ fontSize: 16, mr: 0.5 }} />
                                 Staff & Assets Info
                             </ToggleButton>
@@ -392,34 +1191,60 @@ const TripwiseReport: React.FC = () => {
                     </IconButton>
                 </DialogTitle>
 
-                <DialogContent sx={{ p: 2, bgcolor: "#f1f5f9" }}>
-                    {popupLoading ? (
-                        <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", height: 400 }}>
-                            <CircularProgress size={30} />
-                        </Box>
-                    ) : popupTab === "challan" && challanData ? (
-                        /* TAB 1: DELIVERY CHALLAN (Matches Image 3) */
-                        <Paper sx={{ p: 2.5, bgcolor: "#fff", border: borderStyle, borderRadius: 1.5 }}>
-                            <Box sx={{ display: "flex", justifyContent: "space-between", borderBottom: "1.5px solid #0f172a", pb: 1, mb: 1.5 }}>
-                                <Box>
-                                    <Typography sx={{ fontWeight: 900, fontSize: "1.05rem", color: "#0f172a" }}>{challanData.companyName}</Typography>
-                                    <Typography sx={{ fontSize: "0.75rem", color: "#475569" }}>H.O: {challanData.hoAddress}</Typography>
-                                    <Typography sx={{ fontSize: "0.75rem", color: "#475569" }}>G.O: {challanData.goAddress}</Typography>
-                                    <Typography sx={{ fontSize: "0.75rem", color: "#475569" }}>Phone No: {challanData.phone}</Typography>
-                                </Box>
-                                <Box sx={{ textAlign: "right" }}>
-                                    <Typography sx={{ fontSize: "0.75rem", fontWeight: 700 }}>GSTIN: {challanData.gstin}</Typography>
-                                    <Typography sx={{ fontSize: "0.75rem" }}>FSSAI No: {challanData.fssaiNo}</Typography>
-                                    <Typography sx={{ fontSize: "0.85rem", fontWeight: 800, mt: 0.5, color: themeNavy }}>Challan No: {challanData.challanNo}</Typography>
-                                    <Typography sx={{ fontSize: "0.75rem" }}>Date: {challanData.date}</Typography>
-                                </Box>
-                            </Box>
-
-                            <Box sx={{ bgcolor: "#f8fafc", p: 1, borderRadius: 1, mb: 1.5, border: "1px dashed #cbd5e1", fontSize: "0.78rem" }}>
+                <DialogContent
+                    sx={{
+                        p: 2.5,
+                        pt: "20px !important",
+                        bgcolor: "#f1f5f9",
+                        flex: 1,
+                        minHeight: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                        overflow: popupTab === "challan" ? "hidden" : "auto",
+                    }}
+                >
+                    {popupTab === "challan" && challanData ? (
+                        /* TAB 1: DELIVERY CHALLAN (Item-wise listing with table-only scroll) */
+                        <Paper
+                            sx={{
+                                p: 2.5,
+                                bgcolor: "#fff",
+                                border: borderStyle,
+                                borderRadius: 1.5,
+                                flex: 1,
+                                minHeight: 0,
+                                display: "flex",
+                                flexDirection: "column",
+                                overflow: "hidden",
+                            }}
+                        >
+                            <Box
+                                sx={{
+                                    bgcolor: "#f8fafc",
+                                    p: 1,
+                                    borderRadius: 1,
+                                    mb: 1.5,
+                                    border: "1px dashed #cbd5e1",
+                                    fontSize: "0.78rem",
+                                    flexShrink: 0,
+                                }}
+                            >
                                 <strong>Reason for Transfer:</strong> {challanData.reasonForTransfer}
+                                {challanData.narration && challanData.narration !== "-" && (
+                                    <Box sx={{ mt: 0.4, color: "#475569" }}>
+                                        <strong>Narration:</strong> {challanData.narration}
+                                    </Box>
+                                )}
                             </Box>
 
-                            <Table size="small" sx={{ mb: 1.5, "& th, & td": { py: 0.5, fontSize: "0.75rem", border: "1px solid #e2e8f0" } }}>
+                            <Table
+                                size="small"
+                                sx={{
+                                    mb: 1.5,
+                                    flexShrink: 0,
+                                    "& th, & td": { py: 0.5, fontSize: "0.75rem", border: "1px solid #e2e8f0" },
+                                }}
+                            >
                                 <TableHead>
                                     <TableRow sx={{ bgcolor: "#f8fafc" }}>
                                         <TableCell>Vehicle No</TableCell>
@@ -432,8 +1257,8 @@ const TripwiseReport: React.FC = () => {
                                         <TableCell>{challanData.startKm}</TableCell>
                                     </TableRow>
                                     <TableRow sx={{ bgcolor: "#f8fafc" }}>
-                                        <TableCell>Trip No</TableCell>
-                                        <TableCell sx={{ fontWeight: 700 }}>{challanData.tripNo}</TableCell>
+                                        <TableCell>ST Inv Id</TableCell>
+                                        <TableCell sx={{ fontWeight: 700 }}>{challanData.stInvId}</TableCell>
                                         <TableCell>LoadMan</TableCell>
                                         <TableCell>{challanData.loadMan}</TableCell>
                                         <TableCell>End Time</TableCell>
@@ -444,83 +1269,130 @@ const TripwiseReport: React.FC = () => {
                                 </TableHead>
                             </Table>
 
-                            <Table size="small" sx={{ "& th": { bgcolor: "#f1f5f9", fontWeight: 700, fontSize: "0.75rem" }, "& td": { fontSize: "0.75rem" } }}>
-                                <TableHead>
-                                    <TableRow>
-                                        <TableCell>#</TableCell>
-                                        <TableCell>Item</TableCell>
-                                        <TableCell>HSN</TableCell>
-                                        <TableCell align="right">Qty</TableCell>
-                                        <TableCell align="right">KGS</TableCell>
-                                        <TableCell align="right">Rate</TableCell>
-                                        <TableCell align="right">Amount</TableCell>
-                                        <TableCell>Transfer To</TableCell>
-                                    </TableRow>
-                                </TableHead>
-                                <TableBody>
-                                    {challanData.items.map((it, idx) => (
-                                        <TableRow key={idx}>
-                                            <TableCell>{it.sNo}</TableCell>
-                                            <TableCell sx={{ fontWeight: 600 }}>{it.item}</TableCell>
-                                            <TableCell>{it.hsn}</TableCell>
-                                            <TableCell align="right">{it.qty.toLocaleString()}</TableCell>
-                                            <TableCell align="right">{it.kgs}</TableCell>
-                                            <TableCell align="right">{it.rate}</TableCell>
-                                            <TableCell align="right">{it.amount}</TableCell>
-                                            <TableCell>{it.transferTo}</TableCell>
+                            <TableContainer
+                                sx={{
+                                    flex: 1,
+                                    minHeight: 0,
+                                    overflowY: "auto",
+                                    overflowX: "auto",
+                                    border: "1px solid #e2e8f0",
+                                    borderRadius: 1,
+                                }}
+                            >
+                                <Table
+                                    size="small"
+                                    stickyHeader
+                                    sx={{
+                                        "& th": { bgcolor: "#f1f5f9", fontWeight: 700, fontSize: "0.75rem" },
+                                        "& td": { fontSize: "0.75rem" },
+                                    }}
+                                >
+                                    <TableHead>
+                                        <TableRow>
+                                            <TableCell>#</TableCell>
+                                            <TableCell>Item</TableCell>
+                                            <TableCell>HSN</TableCell>
+                                            <TableCell align="right">Qty</TableCell>
+                                            <TableCell align="right">KGS</TableCell>
+                                            <TableCell align="right">Rate</TableCell>
+                                            <TableCell align="right">Amount</TableCell>
+                                            <TableCell>Transfer To</TableCell>
                                         </TableRow>
-                                    ))}
-                                    <TableRow sx={{ bgcolor: "#f8fafc", fontWeight: 700 }}>
-                                        <TableCell colSpan={3}>Total</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 700 }}>{challanData.items.reduce((s, i) => s + i.qty, 0).toLocaleString()}</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 700 }}>0</TableCell>
-                                        <TableCell colSpan={2} />
-                                        <TableCell />
-                                    </TableRow>
-                                </TableBody>
-                            </Table>
+                                    </TableHead>
+                                    <TableBody>
+                                        <TableRow
+                                            sx={{
+                                                bgcolor: "#f1f5f9",
+                                                fontWeight: 700,
+                                                position: "sticky",
+                                                top: 33,
+                                                zIndex: 1,
+                                            }}
+                                        >
+                                            <TableCell colSpan={3} sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>
+                                                Total ({challanData.items.length} Items)
+                                            </TableCell>
+                                            <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>
+                                                {formatNumber(challanData.items.reduce((s, i) => s + i.qty, 0))}
+                                            </TableCell>
+                                            <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>
+                                                {formatNumber(challanData.items.reduce((s, i) => s + i.kgs, 0))}
+                                            </TableCell>
+                                            <TableCell sx={{ bgcolor: "#f1f5f9" }} />
+                                            <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>
+                                                {formatCurrency(challanData.items.reduce((s, i) => s + i.amount, 0))}
+                                            </TableCell>
+                                            <TableCell sx={{ bgcolor: "#f1f5f9" }} />
+                                        </TableRow>
+                                        {challanData.items.map((it, idx) => (
+                                            <TableRow key={idx}>
+                                                <TableCell>{it.sNo}</TableCell>
+                                                <TableCell sx={{ fontWeight: 600 }}>{it.item}</TableCell>
+                                                <TableCell>{it.hsn}</TableCell>
+                                                <TableCell align="right">{formatNumber(it.qty)}</TableCell>
+                                                <TableCell align="right">{formatNumber(it.kgs)}</TableCell>
+                                                <TableCell align="right">{formatCurrency(it.rate)}</TableCell>
+                                                <TableCell align="right">{formatCurrency(it.amount)}</TableCell>
+                                                <TableCell>{it.transferTo}</TableCell>
+                                            </TableRow>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            </TableContainer>
                         </Paper>
                     ) : staffData ? (
-                        /* TAB 2: STAFF & ASSETS INFO (Matches Image 4) */
+                        /* TAB 2: STAFF & ASSETS INFO */
                         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                            {/* General Info & Staff Info row */}
                             <Box sx={{ display: "flex", gap: 2, flexDirection: { xs: "column", md: "row" } }}>
                                 {/* General Info Card */}
                                 <Paper sx={{ flex: 1, p: 2, border: borderStyle, borderRadius: 1.5 }}>
-                                    <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: themeNavy, mb: 1 }}>General Info</Typography>
+                                    <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: themeNavy, mb: 1 }}>
+                                        General Info
+                                    </Typography>
                                     <Table size="small" sx={{ "& td": { fontSize: "0.78rem", py: 0.6 } }}>
                                         <TableBody>
                                             <TableRow><TableCell sx={{ fontWeight: 600 }}>Date</TableCell><TableCell>{staffData.generalInfo.date}</TableCell></TableRow>
                                             <TableRow><TableCell sx={{ fontWeight: 600 }}>Godown Trf / Sales</TableCell><TableCell>{staffData.generalInfo.godownTrfOrSales}</TableCell></TableRow>
                                             <TableRow><TableCell sx={{ fontWeight: 600 }}>No of Stops</TableCell><TableCell>{staffData.generalInfo.noOfStops}</TableCell></TableRow>
-                                            <TableRow><TableCell sx={{ fontWeight: 600 }}>Total Qty</TableCell><TableCell sx={{ fontWeight: 700 }}>{staffData.generalInfo.totalQty.toLocaleString()}</TableCell></TableRow>
+                                            <TableRow><TableCell sx={{ fontWeight: 600 }}>Total Qty</TableCell><TableCell sx={{ fontWeight: 700 }}>{formatNumber(staffData.generalInfo.totalQty)} kg</TableCell></TableRow>
                                             <TableRow><TableCell sx={{ fontWeight: 600 }}>Narration</TableCell><TableCell>{staffData.generalInfo.narration}</TableCell></TableRow>
                                             <TableRow><TableCell sx={{ fontWeight: 600 }}>Staff Involved</TableCell><TableCell>{staffData.generalInfo.staffInvolved}</TableCell></TableRow>
+                                            <TableRow><TableCell sx={{ fontWeight: 600 }}>Created By</TableCell><TableCell>{staffData.generalInfo.createdBy}</TableCell></TableRow>
                                         </TableBody>
                                     </Table>
                                 </Paper>
 
                                 {/* Staff Info Card */}
                                 <Paper sx={{ flex: 1.3, p: 2, border: borderStyle, borderRadius: 1.5 }}>
-                                    <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: themeNavy, mb: 1 }}>Staff Info</Typography>
+                                    <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: themeNavy, mb: 1 }}>
+                                        Staff Info
+                                    </Typography>
                                     <Table size="small" sx={{ "& th, & td": { fontSize: "0.78rem", py: 0.6 } }}>
                                         <TableHead>
                                             <TableRow sx={{ bgcolor: "#f8fafc" }}>
+                                                <TableCell sx={{ fontWeight: 700 }}>#</TableCell>
                                                 <TableCell sx={{ fontWeight: 700 }}>Staff Involved</TableCell>
-                                                <TableCell align="center" sx={{ fontWeight: 700 }}>Start Time</TableCell>
-                                                <TableCell align="center" sx={{ fontWeight: 700 }}>End Time</TableCell>
-                                                <TableCell align="center" sx={{ fontWeight: 700 }}>Durations</TableCell>
+                                                <TableCell sx={{ fontWeight: 700 }}>Category</TableCell>
+                                                <TableCell sx={{ fontWeight: 700 }}>Alias</TableCell>
                                             </TableRow>
                                         </TableHead>
                                         <TableBody>
-                                            {staffData.staffInfo.map((s, idx) => (
-                                                <TableRow key={idx}>
-                                                    <TableCell sx={{ fontWeight: 600 }}>{s.staffName}</TableCell>
-                                                    <TableCell align="center">{s.startTime}</TableCell>
-                                                    <TableCell align="center">{s.endTime}</TableCell>
-                                                    <TableCell align="center" sx={{ fontWeight: 700 }}>{s.duration}</TableCell>
+                                            {staffData.staffInfo.length === 0 ? (
+                                                <TableRow>
+                                                    <TableCell colSpan={4} align="center" sx={{ color: "#64748b", py: 2 }}>
+                                                        No staff mapped for this trip.
+                                                    </TableCell>
                                                 </TableRow>
-                                            ))}
+                                            ) : (
+                                                staffData.staffInfo.map((s, idx) => (
+                                                    <TableRow key={idx}>
+                                                        <TableCell>{idx + 1}</TableCell>
+                                                        <TableCell sx={{ fontWeight: 600 }}>{s.staffName}</TableCell>
+                                                        <TableCell>{s.category}</TableCell>
+                                                        <TableCell>{s.alias}</TableCell>
+                                                    </TableRow>
+                                                ))
+                                            )}
                                         </TableBody>
                                     </Table>
                                 </Paper>
@@ -528,8 +1400,13 @@ const TripwiseReport: React.FC = () => {
 
                             {/* Assets Info Card */}
                             <Paper sx={{ p: 2, border: borderStyle, borderRadius: 1.5 }}>
-                                <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: themeNavy, mb: 1 }}>Assets Info</Typography>
-                                <Table size="small" sx={{ "& th, & td": { fontSize: "0.78rem", py: 0.6, border: "1px solid #e2e8f0" } }}>
+                                <Typography sx={{ fontWeight: 800, fontSize: "0.85rem", color: themeNavy, mb: 1 }}>
+                                    Assets Info
+                                </Typography>
+                                <Table
+                                    size="small"
+                                    sx={{ "& th, & td": { fontSize: "0.78rem", py: 0.6, border: "1px solid #e2e8f0" } }}
+                                >
                                     <TableHead>
                                         <TableRow sx={{ bgcolor: "#f8fafc" }}>
                                             <TableCell sx={{ fontWeight: 700 }}>Vehicle No</TableCell>
@@ -549,7 +1426,11 @@ const TripwiseReport: React.FC = () => {
                                             <TableCell sx={{ fontWeight: 700 }}>End Kms</TableCell>
                                             <TableCell>{staffData.assetsInfo.endKms}</TableCell>
                                             <TableCell sx={{ fontWeight: 700 }}>Distance</TableCell>
-                                            <TableCell sx={{ fontWeight: 700 }}>{staffData.assetsInfo.distance} KM</TableCell>
+                                            <TableCell sx={{ fontWeight: 700 }}>
+                                                {typeof staffData.assetsInfo.distance === "number"
+                                                    ? `${staffData.assetsInfo.distance} KM`
+                                                    : staffData.assetsInfo.distance}
+                                            </TableCell>
                                         </TableRow>
                                     </TableHead>
                                 </Table>
@@ -559,14 +1440,121 @@ const TripwiseReport: React.FC = () => {
                 </DialogContent>
 
                 <DialogActions sx={{ p: 1.5, bgcolor: "#f8fafc", borderTop: borderStyle }}>
-                    <Button size="small" variant="outlined" onClick={() => setDialogOpen(false)} sx={{ textTransform: "none" }}>
+                    <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => setDialogOpen(false)}
+                        sx={{ textTransform: "none" }}
+                    >
                         Close
-                    </Button>
-                    <Button size="small" variant="contained" startIcon={<PrintIcon />} sx={{ textTransform: "none", bgcolor: themeNavy }}>
-                        Print Details
                     </Button>
                 </DialogActions>
             </Dialog>
+
+            {/* Column Settings Menu for Expanded View */}
+            <Menu
+                anchorEl={settingsAnchor}
+                open={Boolean(settingsAnchor)}
+                onClose={() => setSettingsAnchor(null)}
+                PaperProps={{ sx: { width: 280, maxHeight: 420 } }}
+            >
+                <Box px={2} py={1}>
+                    <Typography fontWeight={600} fontSize={13}>
+                        Enabled Columns
+                    </Typography>
+                </Box>
+
+                <DndContext
+                    collisionDetection={closestCenter}
+                    onDragEnd={({ active, over }) => {
+                        if (!over || active.id === over.id) return;
+                        setExpandedColumns((prev) => {
+                            const enabledCols = prev
+                                .filter((c) => c.enabled)
+                                .sort((a, b) => a.order - b.order);
+                            const oldIndex = enabledCols.findIndex((c) => c.key === active.id);
+                            const newIndex = enabledCols.findIndex((c) => c.key === over.id);
+                            if (oldIndex === -1 || newIndex === -1) return prev;
+                            const reordered = arrayMove(enabledCols, oldIndex, newIndex);
+                            return prev.map((col) => {
+                                const idx = reordered.findIndex((r) => r.key === col.key);
+                                return idx !== -1 ? { ...col, order: idx } : col;
+                            });
+                        });
+                    }}
+                >
+                    <SortableContext
+                        items={enabledExpandedColumns.map((c) => c.key)}
+                        strategy={verticalListSortingStrategy}
+                    >
+                        {enabledExpandedColumns.map((col) => (
+                            <SortableColumnItem
+                                key={col.key}
+                                column={col}
+                                showFilter={
+                                    col.key === "date"
+                                        ? fromDate !== today || toDate !== today
+                                        : col.numeric
+                                            ? numRangeFilter[col.key] !== undefined
+                                            : columnFilters[col.key] !== undefined
+                                }
+                                onToggle={() =>
+                                    setExpandedColumns((prev) =>
+                                        prev.map((c) =>
+                                            c.key === col.key && c.key !== "sno"
+                                                ? { ...c, enabled: false }
+                                                : c
+                                        )
+                                    )
+                                }
+                            />
+                        ))}
+                    </SortableContext>
+                </DndContext>
+
+                <Box px={2} py={1} mt={1}>
+                    <Typography fontWeight={600} fontSize={13}>
+                        Disabled Columns
+                    </Typography>
+                </Box>
+
+                {expandedColumns
+                    .filter((c) => !c.enabled)
+                    .sort((a, b) => a.order - b.order)
+                    .map((col) => (
+                        <Box
+                            key={col.key}
+                            display="flex"
+                            alignItems="center"
+                            gap={1}
+                            px={2}
+                            py={0.5}
+                            mb={0.5}
+                        >
+                            <Box sx={{ flex: 1 }}>
+                                <Typography fontSize="0.75rem">{col.label}</Typography>
+                            </Box>
+                            <Switch
+                                size="medium"
+                                checked={false}
+                                onChange={() =>
+                                    setExpandedColumns((prev) => {
+                                        const maxEnabledOrder = prev.reduce(
+                                            (max, item) =>
+                                                item.enabled && item.order > max ? item.order : max,
+                                            -1
+                                        );
+                                        return prev.map((c) =>
+                                            c.key === col.key
+                                                ? { ...c, enabled: true, order: maxEnabledOrder + 1 }
+                                                : c
+                                        );
+                                    })
+                                }
+                            />
+                        </Box>
+                    ))}
+            </Menu>
         </Box>
     );
 };

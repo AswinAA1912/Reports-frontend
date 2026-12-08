@@ -146,6 +146,12 @@ const PARENT_REPORT_ALIAS_GROUPS: string[][] = [
     "/tripwiseReport",
   ],
   [
+    "CONVERSION",
+    "CONVERSION REPORT",
+    "/conversionReport",
+    "/conversionreport",
+  ],
+  [
     "SALES STOCK GODOWN",
     "SALES STOCK GODOWN TONNAGE",
     "SALES STOCK GODOWN TONNAGE REPORT",

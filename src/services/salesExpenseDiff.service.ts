@@ -109,7 +109,7 @@ export interface SalesExpenseDiffBuildResult {
 }
 
 /**
- * Calculates Coolie Difference in the frontend: Actual Coolie - Invoice Coolie.
+ * Calculates Coolie Difference in the frontend: Invoice Coolie - Actual Coolie.
  */
 export const calculateCoolieDiff = (
     actualCoolie: number | string | null | undefined,
@@ -119,7 +119,7 @@ export const calculateCoolieDiff = (
     const invoice = Number(invoiceCoolie ?? 0);
     const safeActual = Number.isFinite(actual) ? actual : 0;
     const safeInvoice = Number.isFinite(invoice) ? invoice : 0;
-    return Number((safeActual - safeInvoice).toFixed(2));
+    return Number((safeInvoice - safeActual).toFixed(2));
 };
 
 /**
@@ -265,8 +265,11 @@ export const computeActualExpenseForAccount = (
 };
 
 /**
- * Computes Diff for an Expense account between Actual and Invoice (Expenses DR - CR).
- * Discount/rebate accounts are credited on invoices (CR = negative), so Actual + Invoice nets matched CR to 0.
+ * Computes Diff for an Expense account between Invoice (Expenses DR - CR) and Actual.
+ * Formula is Invoice - Actual:
+ * - For discount/rebate accounts (credited on invoices, CR = negative), effective invoice discount is -invoiceSignedValue,
+ *   so Diff = -invoiceSignedValue - actualValue (matched CR 270.66 vs Actual 270.66 yields 0; missing invoice yields -actualValue).
+ * - For other expenses, Diff = invoiceSignedValue - actualValue.
  */
 export const computeExpenseAccountDiff = (
     accountName: string,
@@ -274,7 +277,7 @@ export const computeExpenseAccountDiff = (
     invoiceSignedValue: number
 ): number => {
     if (/discount|rebate/i.test(String(accountName ?? ""))) {
-        return Number((actualValue + invoiceSignedValue).toFixed(2));
+        return Number((-invoiceSignedValue - actualValue).toFixed(2));
     }
     return calculateCoolieDiff(actualValue, invoiceSignedValue);
 };

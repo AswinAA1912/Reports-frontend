@@ -158,7 +158,12 @@ const toNumber = (val: unknown): number => {
 export function buildInwardActivityRows(items: InwardActivityApiItem[]): InwardActivityRow[] {
   if (!Array.isArray(items)) return [];
 
-  return items.map((item, idx) => {
+  return items
+    .filter((item) => {
+      const billType = cleanString(item.Bill_Type);
+      return Boolean(billType) && !/^unknown$/i.test(billType);
+    })
+    .map((item, idx) => {
     const rawDateStr = cleanString(item.Arrival_Date);
     const parsedDate = rawDateStr ? dayjs(rawDateStr) : null;
     const formattedDate = parsedDate && parsedDate.isValid() ? parsedDate.format("DD-MM-YYYY") : rawDateStr || "-";
@@ -204,6 +209,9 @@ export function buildInwardActivityRows(items: InwardActivityApiItem[]): InwardA
 
     const uniqueId = `${cleanString(item.Arr_Id) || "row"}_${cleanString(item.Trip_Id) || idx}_${idx}`;
 
+    const rawBillType = cleanString(item.Bill_Type);
+    const billType = /^unknown$/i.test(rawBillType) ? "" : rawBillType;
+
     return {
       id: uniqueId,
       Arrival_Date: formattedDate,
@@ -215,7 +223,7 @@ export function buildInwardActivityRows(items: InwardActivityApiItem[]): InwardA
       From_Location_Name: fromLoc,
       To_Location_Name: toLoc,
       Concern: cleanString(item.Concern) || "-",
-      Bill_Type: cleanString(item.Bill_Type) || "Unknown",
+      Bill_Type: billType,
       Voucher_Type: cleanString(item.Voucher_Type) || "Unknown",
       Trip_Status: tripStatus,
       ConvertedAsOrder: convertedAsOrder,

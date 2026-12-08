@@ -12,8 +12,10 @@ export interface TripDetailApiItem {
     Invoice_Month?: string;
     Invoice_Year?: number;
     Month_Year?: string;
+    Trip_type?: string;
     Bill_type?: string;
     Stock_Journal_Voucher_type?: string;
+    BillType?: string;
     Invoice_no?: string;
     Narration?: string;
     Vehicle_No?: string;
@@ -34,6 +36,27 @@ export interface TripDetailApiItem {
     Unit?: string;
     Trans_Id?: string | number;
     Godown_Name?: string;
+    FROM_Godown?: string;
+    To_Godown?: string;
+    Pack?: number | string;
+    GST?: number | string;
+    CGST_P?: number | string;
+    CGST?: number | string;
+    SGST_P?: number | string;
+    SGST?: number | string;
+    IGST_P?: number | string;
+    IGST?: number | string;
+    ISGT_P?: number | string;
+    ISGT?: number | string;
+    GST_Amt?: number | string;
+    Amount?: number | string;
+    Bill_Qty?: number | string;
+    Party_Name?: string;
+    Party?: string;
+    Address?: string;
+    Transporter?: string;
+    Do_Date?: string;
+    Reason?: string;
     Created_on?: number | string;
     Created_By?: string;
     [key: string]: any;
@@ -50,6 +73,19 @@ export interface TripStaffApiItem {
 export interface TripDetailedDatasets {
     TripDetails: TripDetailApiItem[];
     StaffInfo: TripStaffApiItem[];
+}
+
+export interface TripOverviewMetrics {
+    totalTrips: number;
+    totalTonnage: number;
+    totalItems: number;
+    totalAmount: number;
+    totalDistanceKm: number;
+    totalStaffInvolved: number;
+    totalStaffAssignments: number;
+    totalDuration: string;
+    totalTripCost: number | string;
+    averageCostPerTonnage: number | string;
 }
 
 export interface TripAbstractMetrics {
@@ -72,6 +108,9 @@ export interface TripAbstractMetrics {
     totalDuration: string;
     totalTripCost: number | string;
     averageCostPerTonnage: number | string;
+    inventoryOverview: TripOverviewMetrics;
+    salesOverview: TripOverviewMetrics;
+    overallOverview: TripOverviewMetrics;
 }
 
 export interface MappedStaffMember {
@@ -89,6 +128,7 @@ export interface TripSheetExpandedRow {
     date: string;
     invNo: string;
     type: "Sales" | "Arrival" | string;
+    tripType: string;
     billType: string;
     voucherType: string;
     driverName: string;
@@ -114,28 +154,58 @@ export interface TripSheetExpandedRow {
     numericDistance: number;
     cost: number | string;
     godownName: string;
+    fromGodown: string;
+    toGodown: string;
     narration: string;
     createdBy: string;
     rawItems: TripDetailApiItem[];
+    [key: string]: any;
 }
 
 export interface DeliveryChallanItem {
     sNo: number;
+    date: string;
+    invNo: string;
     reason: string;
     party: string;
     address: string;
+    transporter: string;
     item: string;
     batchNo: string;
     hsn: string;
     qty: number;
+    actQty: number;
+    billQty: number;
     kgs: number;
     rate: number;
     amount: number;
+    gst: number;
+    cgst: number;
+    sgst: number;
+    igst: number;
+    gstAmt: number;
+    pack: number;
     unit: string;
+    fromGodown: string;
     transferTo: string;
 }
 
+export interface DeliveryChallanHsnRow {
+    hsn: string;
+    taxableValue: number;
+    igst: number;
+    cgst: number;
+    sgst: number;
+    totalTax: number;
+}
+
+export interface DeliveryChallanPackRow {
+    packLabel: string;
+    bags: number;
+}
+
 export interface DeliveryChallanData {
+    isSales: boolean;
     challanNo: string;
     stInvId: string;
     date: string;
@@ -152,6 +222,8 @@ export interface DeliveryChallanData {
     startKm: number | string;
     endKm: number | string;
     items: DeliveryChallanItem[];
+    hsnSummary: DeliveryChallanHsnRow[];
+    packDetails: DeliveryChallanPackRow[];
     taxableValue: number;
     igst: number;
     cgst: number;
@@ -160,7 +232,11 @@ export interface DeliveryChallanData {
     otherExpenses: number;
     roundOff: number;
     grandTotal: number;
+    totalInWords: string;
+    taxAmountInWords: string;
     preparedBy: string;
+    executedBy: string;
+    verifiedBy: string;
     staffSummary: string;
 }
 
@@ -205,7 +281,19 @@ export interface TripwiseBuildResult {
     abstractMetrics: TripAbstractMetrics;
     expandedRows: TripSheetExpandedRow[];
     godownOptions: string[];
+    staffCategories: string[];
 }
+
+export const TRIPWISE_STAFF_CAT_PREFIX = "cc__";
+
+export const getTripwiseStaffCategoryColumnKey = (categoryName: string): string =>
+    `${TRIPWISE_STAFF_CAT_PREFIX}${String(categoryName ?? "")
+        .trim()
+        .replace(/[^a-zA-Z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "")}`;
+
+export const isTripwiseStaffCategoryColumnKey = (key: string): boolean =>
+    String(key ?? "").startsWith(TRIPWISE_STAFF_CAT_PREFIX);
 
 const toCleanString = (val: unknown): string => String(val ?? "").trim();
 
@@ -267,8 +355,10 @@ const parseKmDisplay = (val: unknown): number | string => {
 };
 
 const isMaterialInwardRow = (row: TripDetailApiItem): boolean => {
-    const billType = toCleanString(row.Bill_type).toUpperCase();
-    if (billType === "SALES") return false;
+    const tripType = toCleanString(row.Trip_type ?? row.Bill_type).toUpperCase();
+    if (tripType === "SALES") return false;
+    const categoryBillType = toCleanString(row.BillType);
+    if (/MATERIAL\s*INWARD/i.test(categoryBillType)) return true;
     const voucher = toCleanString(row.Stock_Journal_Voucher_type);
     const invNo = toCleanString(row.Inv_no);
     return /INW/i.test(voucher) || /^(MIA|GIA|OIA)\//i.test(invNo);
@@ -356,6 +446,15 @@ export const buildTripwiseReportData = (
 
     const staffByTransId = buildStaffMapByTransId(datasets.StaffInfo || []);
 
+    const staffCategorySet = new Set<string>();
+    (datasets.StaffInfo || []).forEach((item) => {
+        const name = toCleanString(item.Cost_Center_Name);
+        if (!name) return;
+        const cat = toCleanString(item.Cost_Category) || toCleanString(item.Cost_Category_Allias);
+        if (cat) staffCategorySet.add(cat);
+    });
+    const staffCategories = Array.from(staffCategorySet).sort((a, b) => a.localeCompare(b));
+
     // Group rows by trip ID (ST_Inv_Id fallback to Trans_Id)
     const tripOrder: string[] = [];
     const groupedTrips = new Map<string, TripDetailApiItem[]>();
@@ -386,8 +485,9 @@ export const buildTripwiseReportData = (
         const items = groupedTrips.get(tripId)!;
         const first = items[0];
         const transKey = toCleanString(first.ST_Inv_Id) || toCleanString(first.Trans_Id) || tripId;
-        const billTypeRaw = toCleanString(first.Bill_type).toUpperCase();
-        const isSales = billTypeRaw === "SALES" || /SALES/i.test(toCleanString(first.Stock_Journal_Voucher_type));
+        const tripTypeRaw = toCleanString(first.Trip_type ?? first.Bill_type).toUpperCase();
+        const billTypeCategory = toCleanString(first.BillType).toUpperCase();
+        const isSales = tripTypeRaw === "SALES" || /SALES/i.test(toCleanString(first.Stock_Journal_Voucher_type));
         const isInward = !isSales && isMaterialInwardRow(first);
 
         const tripQty = round2(items.reduce((sum, it) => sum + toSafeNumber(it.Qty), 0));
@@ -460,14 +560,42 @@ export const buildTripwiseReportData = (
             }
         });
 
+        const staffCategoryFields: Record<string, string> = {};
+        staffCategories.forEach((cat) => {
+            const matched = Array.from(
+                new Set(
+                    mappedStaff
+                        .filter(
+                            (s) =>
+                                s.category.toLowerCase() === cat.toLowerCase() ||
+                                s.alias.toLowerCase() === cat.toLowerCase()
+                        )
+                        .map((s) => s.staffName)
+                        .filter(Boolean)
+                )
+            );
+            staffCategoryFields[getTripwiseStaffCategoryColumnKey(cat)] =
+                matched.length > 0 ? matched.join(", ") : "-";
+        });
+
+        const joinUniqueField = (fieldName: keyof TripDetailApiItem): string => {
+            const vals = Array.from(
+                new Set(items.map((it) => toCleanString(it[fieldName])).filter(Boolean))
+            );
+            return vals.length > 0 ? vals.join(", ") : "-";
+        };
+
         return {
+            ...first,
+            ...staffCategoryFields,
             id: tripId,
             transId: transKey,
             sNo: idx + 1,
             date: formatApiDate(first.Stock_Journal_date),
             invNo,
-            type: isSales ? "Sales" : billTypeRaw === "ARRIVAL" ? "Arrival" : billTypeRaw || "Journal",
-            billType: billTypeRaw || "-",
+            type: isSales ? "Sales" : tripTypeRaw === "ARRIVAL" ? "Arrival" : tripTypeRaw || "Journal",
+            tripType: tripTypeRaw || "-",
+            billType: billTypeCategory || "-",
             voucherType: voucherType || "-",
             driverName,
             tripNo,
@@ -492,8 +620,25 @@ export const buildTripwiseReportData = (
             numericDistance,
             cost: "-",
             godownName: godownNames || "-",
+            fromGodown:
+                joinUniqueField("FROM_Godown") !== "-"
+                    ? joinUniqueField("FROM_Godown")
+                    : joinUniqueField("From_Godown"),
+            toGodown:
+                joinUniqueField("To_Godown") !== "-"
+                    ? joinUniqueField("To_Godown")
+                    : joinUniqueField("TO_Godown"),
             narration: toCleanString(first.Narration) || "-",
             createdBy: toCleanString(first.Created_By) || "-",
+            Product_Name: joinUniqueField("Product_Name"),
+            Product_Id: joinUniqueField("Product_Id"),
+            HSN_Code: joinUniqueField("HSN_Code"),
+            Batch_No: joinUniqueField("Batch_No"),
+            Godown_Id: joinUniqueField("Godown_Id"),
+            Unit: joinUniqueField("Unit"),
+            Qty: tripQty,
+            Act_Qty: tripActQty,
+            Amt: tripAmt,
             rawItems: items,
         };
     });
@@ -504,9 +649,51 @@ export const buildTripwiseReportData = (
     salesTripSheetTonnage = round2(salesTripSheetTonnage);
     const totalTonnage = round2(inventoryTripSheetTonnage + salesTripSheetTonnage);
 
+    const computeOverviewFromRows = (rows: TripSheetExpandedRow[]): TripOverviewMetrics => {
+        const staffNames = new Set<string>();
+        let staffAssignments = 0;
+        let tonnage = 0;
+        let itemsCount = 0;
+        let amount = 0;
+        let distance = 0;
+        let durationMins = 0;
+
+        rows.forEach((r) => {
+            tonnage += toSafeNumber(r.totalKgs);
+            itemsCount += toSafeNumber(r.itemCount);
+            amount += toSafeNumber(r.totalAmount);
+            distance += toSafeNumber(r.numericDistance);
+            durationMins += toSafeNumber(r.durationMinutes);
+            staffAssignments += toSafeNumber(r.staffInvolved);
+            (r.staffNames || []).forEach((n) => staffNames.add(n.toUpperCase()));
+        });
+
+        return {
+            totalTrips: rows.length,
+            totalTonnage: round2(tonnage),
+            totalItems: itemsCount,
+            totalAmount: round2(amount),
+            totalDistanceKm: round2(distance),
+            totalStaffInvolved: staffNames.size,
+            totalStaffAssignments: staffAssignments,
+            totalDuration: durationMins > 0 ? formatDurationMinutes(durationMins) : "0:00",
+            totalTripCost: "-",
+            averageCostPerTonnage: "-",
+        };
+    };
+
+    const overallOverview = computeOverviewFromRows(expandedRows);
+    const inventoryOverview = computeOverviewFromRows(
+        expandedRows.filter((r) => r.type !== "Sales")
+    );
+    const salesOverview = computeOverviewFromRows(
+        expandedRows.filter((r) => r.type === "Sales")
+    );
+
     return {
         godownOptions,
         expandedRows,
+        staffCategories,
         abstractMetrics: {
             inventoryTripSheetTonnage,
             materialInwardsTonnage,
@@ -527,65 +714,275 @@ export const buildTripwiseReportData = (
             totalDuration: totalDurationMinutes > 0 ? formatDurationMinutes(totalDurationMinutes) : "0:00",
             totalTripCost: "-",
             averageCostPerTonnage: "-",
+            inventoryOverview,
+            salesOverview,
+            overallOverview,
         },
     };
 };
 
-export const buildDeliveryChallanFromTrip = (row: TripSheetExpandedRow): DeliveryChallanData => {
-    const loadManList = row.staffDetails
+const ONES_WORDS = [
+    "",
+    "One",
+    "Two",
+    "Three",
+    "Four",
+    "Five",
+    "Six",
+    "Seven",
+    "Eight",
+    "Nine",
+    "Ten",
+    "Eleven",
+    "Twelve",
+    "Thirteen",
+    "Fourteen",
+    "Fifteen",
+    "Sixteen",
+    "Seventeen",
+    "Eighteen",
+    "Nineteen",
+];
+const TENS_WORDS = [
+    "",
+    "",
+    "Twenty",
+    "Thirty",
+    "Forty",
+    "Fifty",
+    "Sixty",
+    "Seventy",
+    "Eighty",
+    "Ninety",
+];
+
+const twoDigitsToWords = (n: number): string => {
+    if (n <= 0) return "";
+    if (n < 20) return ONES_WORDS[n];
+    const tens = Math.floor(n / 10);
+    const ones = n % 10;
+    return ones > 0 ? `${TENS_WORDS[tens]} ${ONES_WORDS[ones]}` : TENS_WORDS[tens];
+};
+
+const threeDigitsToWords = (n: number): string => {
+    if (n <= 0) return "";
+    const hundreds = Math.floor(n / 100);
+    const rem = n % 100;
+    if (hundreds > 0 && rem > 0) return `${ONES_WORDS[hundreds]} Hundred ${twoDigitsToWords(rem)}`;
+    if (hundreds > 0) return `${ONES_WORDS[hundreds]} Hundred`;
+    return twoDigitsToWords(rem);
+};
+
+export const numberToIndianWords = (amount: number): string => {
+    const safe = Math.max(0, Math.round(Number(amount) || 0));
+    if (safe === 0) return "Zero";
+    const crore = Math.floor(safe / 10000000);
+    const lakh = Math.floor((safe % 10000000) / 100000);
+    const thousand = Math.floor((safe % 100000) / 1000);
+    const rest = safe % 1000;
+    const parts: string[] = [];
+    if (crore > 0) parts.push(`${twoDigitsToWords(crore)} Crore`);
+    if (lakh > 0) parts.push(`${twoDigitsToWords(lakh)} Lakh`);
+    if (thousand > 0) parts.push(`${twoDigitsToWords(thousand)} Thousand`);
+    if (rest > 0) parts.push(threeDigitsToWords(rest));
+    return parts.join(", ");
+};
+
+const extractPackLabel = (productName: string, unit: string): string => {
+    const match = String(productName || "").match(/(\d+(?:\.\d+)?)\s*(KG|KGS|GM|GMS|LTR|L|PCS|BAG|BAGS)\b/i);
+    if (match) {
+        return `${match[1]} ${match[2].toUpperCase()}`;
+    }
+    return (unit || "KG").toUpperCase();
+};
+
+export const buildDeliveryChallanFromTrip = (
+    row: TripSheetExpandedRow,
+    challanDataset?: TripDetailedDatasets
+): DeliveryChallanData => {
+    const sourceItems =
+        challanDataset?.TripDetails && challanDataset.TripDetails.length > 0
+            ? challanDataset.TripDetails
+            : row.rawItems;
+
+    const first = sourceItems[0] || {};
+    const tripTypeRaw = toCleanString(first.Trip_type ?? first.Bill_type).toUpperCase();
+    const isSales =
+        row.type === "Sales" ||
+        tripTypeRaw === "SALES" ||
+        /SALES/i.test(toCleanString(first.Stock_Journal_Voucher_type));
+
+    const staffList: MappedStaffMember[] =
+        challanDataset?.StaffInfo && challanDataset.StaffInfo.length > 0
+            ? challanDataset.StaffInfo.map((s) => ({
+                  transId: toCleanString(s.Trans_Id),
+                  staffName: toCleanString(s.Cost_Center_Name),
+                  category: toCleanString(s.Cost_Category) || "Staff",
+                  alias: toCleanString(s.Cost_Category_Allias),
+                  label: toCleanString(s.Cost_Center_Name),
+              })).filter((s) => Boolean(s.staffName))
+            : row.staffDetails;
+
+    const loadManList = staffList
         .filter((s) => /load\s*man/i.test(s.category))
         .map((s) => s.staffName);
 
-    const items: DeliveryChallanItem[] = row.rawItems.map((it, idx) => {
+    const driverFromStaff = staffList.find((s) => /driver|delivery/i.test(s.category))?.staffName;
+    const deliveryPerson =
+        toCleanString(first.Delivery_Person) ||
+        toCleanString(first.Driver_Name) ||
+        driverFromStaff ||
+        row.driverName;
+
+    const items: DeliveryChallanItem[] = sourceItems.map((it, idx) => {
         const qty = toSafeNumber(it.Qty);
-        const kgs = toSafeNumber(it.Act_Qty ?? it.Qty);
+        const pack = toSafeNumber(it.Pack);
+        const actQty = toSafeNumber(it.Act_Qty ?? it.Qty);
+        const billQty = toSafeNumber(it.Bill_Qty ?? it.Qty);
+        const kgs = actQty;
         const rate = toSafeNumber(it.Rate);
-        const amount = toSafeNumber(it.Amt);
+        const amount = round2(toSafeNumber(it.Amt ?? it.Amount ?? qty * rate));
+        const igst = round2(toSafeNumber(it.IGST ?? it.ISGT));
+        const cgst = round2(toSafeNumber(it.CGST));
+        const sgst = round2(toSafeNumber(it.SGST));
+        const gst = round2(toSafeNumber(it.GST));
+        const gstAmt = round2(toSafeNumber(it.GST_Amt ?? igst + cgst + sgst));
+        const fromGodown =
+            toCleanString(it.FROM_Godown) ||
+            toCleanString(it.From_Godown) ||
+            toCleanString(it.Godown_Name) ||
+            "-";
+        const transferTo =
+            toCleanString(it.To_Godown) ||
+            toCleanString(it.TO_Godown) ||
+            toCleanString(it.Transfer_To) ||
+            toCleanString(it.Godown_Name) ||
+            "-";
+
         return {
             sNo: idx + 1,
-            reason: toCleanString(it.Stock_Journal_Voucher_type) || row.voucherType,
-            party: "-",
-            address: "-",
+            date: it.Do_Date
+                ? formatApiDate(it.Do_Date)
+                : it.Stock_Journal_date
+                ? formatApiDate(it.Stock_Journal_date)
+                : row.date,
+            invNo: toCleanString(it.Invoice_no) || toCleanString(it.Inv_no) || row.invNo,
+            reason: toCleanString(it.Reason) || "",
+            party:
+                toCleanString(it.Party_Name) ||
+                toCleanString(it.Party) ||
+                toCleanString(it.Retailer_Name) ||
+                "",
+            address: toCleanString(it.Address) || toCleanString(it.Party_Address) || "",
+            transporter:
+                toCleanString(it.Transporter) ||
+                toCleanString(it.Transporter_Name) ||
+                "",
             item: toCleanString(it.Product_Name) || "-",
             batchNo: toCleanString(it.Batch_No) || "-",
             hsn: toCleanString(it.HSN_Code) || "-",
             qty,
+            actQty,
+            billQty,
             kgs,
             rate,
             amount,
+            gst,
+            cgst,
+            sgst,
+            igst,
+            gstAmt,
+            pack,
             unit: toCleanString(it.Unit) || "kg",
-            transferTo: toCleanString(it.Godown_Name) || "-",
+            fromGodown,
+            transferTo,
         };
     });
 
-    const grandTotal = round2(items.reduce((sum, i) => sum + i.amount, 0));
+    const hsnMap = new Map<string, DeliveryChallanHsnRow>();
+    const packMap = new Map<string, number>();
+
+    items.forEach((it) => {
+        const hsnKey = it.hsn || "-";
+        const existing = hsnMap.get(hsnKey) || {
+            hsn: hsnKey,
+            taxableValue: 0,
+            igst: 0,
+            cgst: 0,
+            sgst: 0,
+            totalTax: 0,
+        };
+        existing.taxableValue = round2(existing.taxableValue + it.amount);
+        existing.igst = round2(existing.igst + it.igst);
+        existing.cgst = round2(existing.cgst + it.cgst);
+        existing.sgst = round2(existing.sgst + it.sgst);
+        existing.totalTax = round2(existing.totalTax + (it.gstAmt || it.igst + it.cgst + it.sgst));
+        hsnMap.set(hsnKey, existing);
+
+        const packLabel =
+            it.pack > 0
+                ? `${it.pack} ${(it.unit || "KG").toUpperCase()}`
+                : extractPackLabel(it.item, it.unit);
+        const bags = it.pack > 0 ? round2(it.qty / it.pack) : it.actQty;
+        packMap.set(packLabel, round2((packMap.get(packLabel) || 0) + bags));
+    });
+
+    const hsnSummary = Array.from(hsnMap.values());
+    const packDetails: DeliveryChallanPackRow[] = Array.from(packMap.entries()).map(
+        ([packLabel, bags]) => ({ packLabel, bags })
+    );
+
+    const taxableValue = round2(items.reduce((sum, i) => sum + i.amount, 0));
+    const igst = round2(hsnSummary.reduce((sum, h) => sum + h.igst, 0));
+    const cgst = round2(hsnSummary.reduce((sum, h) => sum + h.cgst, 0));
+    const sgst = round2(hsnSummary.reduce((sum, h) => sum + h.sgst, 0));
+    const totalTax = round2(hsnSummary.reduce((sum, h) => sum + h.totalTax, 0));
+    const otherExpenses = round2(toSafeNumber(first.Other_Expenses));
+    const roundOff = round2(toSafeNumber(first.Round_Off));
+    const grandTotal = round2(taxableValue + totalTax + otherExpenses + roundOff);
+
+    const vehicleNo = toCleanString(first.Vehicle_No) || row.vehicleNo;
+    const tripNo = toCleanString(first.Trip_No) || row.tripNo;
+    const startTime = first.StartTime ? formatApiTime(first.StartTime) : row.startTime;
+    const endTime = first.EndTime ? formatApiTime(first.EndTime) : row.endTime;
+    const startKm = first.Trip_ST_KM !== undefined ? toSafeNumber(first.Trip_ST_KM) : row.startKms;
+    const endKm = first.Trip_EN_KM !== undefined ? toSafeNumber(first.Trip_EN_KM) : row.endKms;
 
     return {
-        challanNo: row.invNo,
-        stInvId: row.transId,
-        date: row.date,
-        billType: row.billType,
-        voucherType: row.voucherType,
-        reasonForTransfer: `${row.billType} / ${row.voucherType}`,
-        narration: row.narration,
-        vehicleNo: row.vehicleNo,
-        driverName: row.driverName,
-        loadMan: loadManList.length > 0 ? loadManList.join(", ") : "-",
-        tripNo: row.tripNo,
-        startTime: row.startTime,
-        endTime: row.endTime,
-        startKm: row.startKms,
-        endKm: row.endKms,
+        isSales,
+        challanNo: toCleanString(first.Inv_no) || row.invNo,
+        stInvId: toCleanString(first.ST_Inv_Id) || row.transId,
+        date: first.Stock_Journal_date ? formatApiDate(first.Stock_Journal_date) : row.date,
+        billType: toCleanString(first.BillType) || row.billType,
+        voucherType: toCleanString(first.Stock_Journal_Voucher_type) || row.voucherType,
+        reasonForTransfer: isSales
+            ? "Branch Transfer / Line Sales / Purchase Return / Job Work"
+            : `${row.tripType} / ${row.billType} / ${row.voucherType}`,
+        narration: toCleanString(first.Narration) || row.narration,
+        vehicleNo: vehicleNo === "-" ? "" : vehicleNo,
+        driverName: deliveryPerson === "-" ? "" : deliveryPerson,
+        loadMan: loadManList.length > 0 ? loadManList.join(", ") : toCleanString(first.LoadMan) || "",
+        tripNo,
+        startTime,
+        endTime,
+        startKm,
+        endKm,
         items,
-        taxableValue: grandTotal,
-        igst: 0,
-        cgst: 0,
-        sgst: 0,
-        totalTax: 0,
-        otherExpenses: 0,
-        roundOff: 0,
+        hsnSummary,
+        packDetails,
+        taxableValue,
+        igst,
+        cgst,
+        sgst,
+        totalTax,
+        otherExpenses,
+        roundOff,
         grandTotal,
-        preparedBy: row.createdBy || "-",
+        totalInWords: `${numberToIndianWords(grandTotal)} Only.`,
+        taxAmountInWords: numberToIndianWords(totalTax),
+        preparedBy: toCleanString(first.Created_By) || (row.createdBy === "-" ? "" : row.createdBy),
+        executedBy: toCleanString(first.Executed_By) || "",
+        verifiedBy: toCleanString(first.Verified_By) || "",
         staffSummary: row.staffSummary || "-",
     };
 };
@@ -596,7 +993,7 @@ export const buildStaffAndAssetFromTrip = (row: TripSheetExpandedRow): StaffAndA
             date: row.date,
             invNo: row.invNo,
             stInvId: row.transId,
-            godownTrfOrSales: `${row.billType} (${row.voucherType})`,
+            godownTrfOrSales: `${row.tripType} / ${row.billType} (${row.voucherType})`,
             voucherType: row.voucherType,
             noOfStops: row.noOfStops,
             totalQty: row.totalKgs,
@@ -654,6 +1051,19 @@ export const extractGodownMasterNames = (payload: any): string[] => {
     return names.sort((a, b) => a.localeCompare(b));
 };
 
+export const extractTripDetailedChallan = (payload: any): TripDetailedDatasets => {
+    if (Array.isArray(payload)) {
+        return { TripDetails: payload, StaffInfo: [] };
+    }
+    if (Array.isArray(payload?.data)) {
+        return {
+            TripDetails: payload.data,
+            StaffInfo: Array.isArray(payload?.StaffInfo) ? payload.StaffInfo : [],
+        };
+    }
+    return extractTripDetailedDatasets(payload);
+};
+
 export const TripwiseReportService = {
     getTripDetailedReport: async (params?: {
         Fromdate?: string;
@@ -663,6 +1073,16 @@ export const TripwiseReportService = {
             TripDetailedDatasets | { success?: boolean; data?: TripDetailedDatasets }
         >(`${getBaseURL()}api/reports/externalAPI/tripDetailedReport`, { params });
         return extractTripDetailedDatasets(response.data);
+    },
+    getTripDetailedChallan: async (tripId: string | number): Promise<TripDetailedDatasets> => {
+        const response = await axios.get<
+            | TripDetailedDatasets
+            | TripDetailApiItem[]
+            | { success?: boolean; data?: TripDetailedDatasets | TripDetailApiItem[] }
+        >(`${getBaseURL()}api/reports/externalAPI/tripDetailedChallan`, {
+            params: { TripId: tripId },
+        });
+        return extractTripDetailedChallan(response.data);
     },
     getGodownMaster: async (): Promise<string[]> => {
         const response = await axios.get<

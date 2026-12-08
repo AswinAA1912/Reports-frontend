@@ -26,7 +26,12 @@ const sampleTripDetailedPayload = {
                 Inv_no: "MIA/001280/26-27",
                 Trip_No: "4",
                 Stock_Journal_date: "2026-12-01T00:00:00.000Z",
-                Bill_type: "ARRIVAL",
+                Month_No: 12,
+                Invoice_Month: "December",
+                Invoice_Year: 2026,
+                Month_Year: "December 2026",
+                Trip_type: "ARRIVAL",
+                BillType: "MATERIAL INWARD",
                 Stock_Journal_Voucher_type: "ON_M.INW - ADJ",
                 Invoice_no: "",
                 Narration: "MAHESH NARAYAN TRADING COMPANY (TN 32 AH 6489)",
@@ -56,7 +61,12 @@ const sampleTripDetailedPayload = {
                 Inv_no: "MIA/001280/26-27",
                 Trip_No: "4",
                 Stock_Journal_date: "2026-12-01T00:00:00.000Z",
-                Bill_type: "ARRIVAL",
+                Month_No: 12,
+                Invoice_Month: "December",
+                Invoice_Year: 2026,
+                Month_Year: "December 2026",
+                Trip_type: "ARRIVAL",
+                BillType: "MATERIAL INWARD",
                 Stock_Journal_Voucher_type: "ON_M.INW - ADJ",
                 Invoice_no: "",
                 Narration: "MAHESH NARAYAN TRADING COMPANY (TN 32 AH 6489)",
@@ -86,7 +96,8 @@ const sampleTripDetailedPayload = {
                 Inv_no: "MO/001791/26-27",
                 Trip_No: "2",
                 Stock_Journal_date: "2026-12-01T00:00:00.000Z",
-                Bill_type: "ARRIVAL",
+                Trip_type: "ARRIVAL",
+                BillType: "OTHER GODOWN",
                 Stock_Journal_Voucher_type: "ON_M.OUTWARDS",
                 Invoice_no: "",
                 Narration: "",
@@ -115,7 +126,8 @@ const sampleTripDetailedPayload = {
                 Inv_no: "OSA/003534/26-27",
                 Trip_No: "3",
                 Stock_Journal_date: "2026-12-02T00:00:00.000Z",
-                Bill_type: "SALES",
+                Trip_type: "SALES",
+                BillType: "SALES",
                 Stock_Journal_Voucher_type: "ON_SALES",
                 Invoice_no: "",
                 Narration: "",
@@ -263,7 +275,7 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         await waitFor(() => {
             expect(getSpy).toHaveBeenCalledWith({ Fromdate: today, Todate: today });
             expect(godownSpy).toHaveBeenCalled();
-            expect(screen.getByText("14,930 kg")).toBeInTheDocument();
+            expect(screen.getAllByText("14,930 kg").length).toBeGreaterThanOrEqual(2);
         });
         // Open Filter Drawer and verify searchable Godown dropdown is rendered
         const drawerToggle = document.querySelector("[data-testid='KeyboardArrowLeftIcon']")?.closest("button");
@@ -274,11 +286,22 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         fireEvent.click(drawerToggle!);
         expect(screen.getByText("10,020 kg")).toBeInTheDocument();
         expect(screen.getByText("4,910 kg")).toBeInTheDocument();
-        expect(screen.getByText("2,915 kg")).toBeInTheDocument();
+        expect(screen.getAllByText("2,915 kg").length).toBeGreaterThanOrEqual(2);
         expect(screen.getAllByText("17,845 kg").length).toBeGreaterThanOrEqual(2);
-        expect(screen.getByText("45 km")).toBeInTheDocument();
-        expect(screen.getByText("0:30")).toBeInTheDocument();
         expect(screen.queryByText(/110,735/)).not.toBeInTheDocument();
+
+        // Overall Trip Overview, Inventory Trip Overview & Sales Trip Overview are all shown and expanded always
+        expect(screen.getByText("Overall Trip Overview")).toBeInTheDocument();
+        expect(screen.getByText("Inventory Trip Overview")).toBeInTheDocument();
+        expect(screen.getByText("Sales Trip Overview")).toBeInTheDocument();
+        expect(screen.getAllByText("Total Distance").length).toBe(3);
+        expect(screen.getAllByText("45 km").length).toBeGreaterThanOrEqual(2);
+        expect(screen.getAllByText("0:30").length).toBeGreaterThanOrEqual(2);
+        expect(screen.getAllByText("17,845 kg").length).toBeGreaterThanOrEqual(2);
+        expect(screen.getAllByText("14,930 kg").length).toBeGreaterThanOrEqual(2);
+        expect(screen.getByText("0 km")).toBeInTheDocument();
+        expect(screen.getByText("0:00")).toBeInTheDocument();
+        expect(screen.getAllByText("2,915 kg").length).toBeGreaterThanOrEqual(2);
 
         // 2. Switch to Expanded View
         fireEvent.click(screen.getByRole("button", { name: "Expanded" }));
@@ -289,7 +312,7 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
             expect(screen.getByText("TN 58 AA 3659 / PRABHU")).toBeInTheDocument();
         });
 
-        // Initial Expanded view should enable ONLY the exact 15 columns
+        // Initial Expanded view should enable ONLY the 17 expected columns (including Trip Type and Bill Type)
         const table = screen.getByRole("table");
         const headerRows = within(table).getAllByRole("row");
         const columnHeaderCells = within(headerRows[1]).getAllByRole("columnheader");
@@ -297,6 +320,8 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
             "S.No",
             "Date",
             "Type",
+            "Trip Type",
+            "Bill Type",
             "Driver Name",
             "Trip No",
             "Staff Inv.",
@@ -313,11 +338,13 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         expect(within(table).queryByText("Voucher Type")).not.toBeInTheDocument();
         expect(within(table).queryByText("Total Amount")).not.toBeInTheDocument();
 
-        // Trip No shows API Trip_No ("4") & No Of Stops column is centered
+        // Trip Type shows ARRIVAL, Bill Type shows MATERIAL INWARD, Trip No shows "4", & No Of Stops is centered
         const firstDataCells = within(headerRows[2]).getAllByRole("cell");
-        expect(firstDataCells[4]).toHaveTextContent("4");
-        expect(columnHeaderCells[6]).toHaveStyle({ textAlign: "center" });
-        expect(firstDataCells[6]).toHaveStyle({ textAlign: "center" });
+        expect(firstDataCells[3]).toHaveTextContent("ARRIVAL");
+        expect(firstDataCells[4]).toHaveTextContent("MATERIAL INWARD");
+        expect(firstDataCells[6]).toHaveTextContent("4");
+        expect(columnHeaderCells[8]).toHaveStyle({ textAlign: "center" });
+        expect(firstDataCells[8]).toHaveStyle({ textAlign: "center" });
 
         // CommonPagination should render on Expanded View
         expect(screen.getByText(/Showing 1–3 of 3/)).toBeInTheDocument();
@@ -345,6 +372,12 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         const settingsMenu = await screen.findByRole("menu");
         expect(within(settingsMenu).getByText("Enabled Columns")).toBeInTheDocument();
         expect(within(settingsMenu).getByText("Disabled Columns")).toBeInTheDocument();
+        expect(within(settingsMenu).getByText("Trip Type")).toBeInTheDocument();
+        expect(within(settingsMenu).getByText("Bill Type")).toBeInTheDocument();
+        expect(within(settingsMenu).getByText("Product Name")).toBeInTheDocument();
+        expect(within(settingsMenu).getByText("HSN Code")).toBeInTheDocument();
+        expect(within(settingsMenu).getByText("Branch Id")).toBeInTheDocument();
+        expect(within(settingsMenu).getByText("Checked")).toBeInTheDocument();
         expect(within(settingsMenu).getByLabelText("Reorder Trip No")).toBeInTheDocument();
 
         // Toggle Disabled column "Voucher Type" ON -> appears in Expanded table
@@ -371,25 +404,104 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         fireEvent.click(within(exportMenuExcel).getByText("Export as Excel"));
         expect(excelSpy).toHaveBeenCalledTimes(1);
 
-        // 3. Click a trip row -> opens Delivery Challan without company header or Print Details button
+        // 3. Click an Arrival trip row -> calls tripDetailedChallan with TripId & renders Arrival 3-table Challan layout
+        const challanSpy = vi
+            .spyOn(TripwiseReportService, "getTripDetailedChallan")
+            .mockResolvedValue({
+                TripDetails: [
+                    {
+                        ST_Inv_Id: "23749",
+                        Trip_No: "4",
+                        Inv_no: "MIA/001280/26-27",
+                        Stock_Journal_date: "2026-12-01T00:00:00.000Z",
+                        Trip_type: "ARRIVAL",
+                        Stock_Journal_Voucher_type: "MATERIAL INWARD",
+                        BillType: "MATERIAL INWARD",
+                        Vehicle_No: "TN 32 AH 6489",
+                        Product_Name: "5-STAR WHITEGRAM-AA 30KG",
+                        HSN_Code: "071310",
+                        Qty: 6990,
+                        Act_Qty: 6990,
+                        Pack: "30.00",
+                        Rate: 95,
+                        Amt: 664050,
+                        IGST: 0,
+                        CGST: 0,
+                        SGST: 0,
+                        GST_Amt: 0,
+                        Unit: "kg",
+                        FROM_Godown: "Smt Mill",
+                        To_Godown: "Main Godown",
+                        Created_By: "VIJI",
+                    },
+                    {
+                        ST_Inv_Id: "23749",
+                        Trip_No: "4",
+                        Inv_no: "MIA/001280/26-27",
+                        Stock_Journal_date: "2026-12-01T00:00:00.000Z",
+                        Trip_type: "ARRIVAL",
+                        Stock_Journal_Voucher_type: "MATERIAL INWARD",
+                        BillType: "MATERIAL INWARD",
+                        Vehicle_No: "TN 32 AH 6489",
+                        Product_Name: "999 WHITEGRAM-AA 30KG",
+                        HSN_Code: "071310",
+                        Qty: 3030,
+                        Act_Qty: 3030,
+                        Pack: "30.00",
+                        Rate: 219.01,
+                        Amt: 663600,
+                        IGST: 0,
+                        CGST: 0,
+                        SGST: 0,
+                        GST_Amt: 0,
+                        Unit: "kg",
+                        FROM_Godown: "Smt Mill",
+                        To_Godown: "Main Godown",
+                        Created_By: "VIJI",
+                    },
+                ],
+                StaffInfo: [],
+            });
+
         fireEvent.click(screen.getByText("TN 32 AH 6489"));
 
         const dialog = await screen.findByRole("dialog");
+        await waitFor(() => {
+            expect(challanSpy).toHaveBeenCalledWith("23749");
+        });
         expect(within(dialog).getByText("5-STAR WHITEGRAM-AA 30KG")).toBeInTheDocument();
         expect(within(dialog).getByText("999 WHITEGRAM-AA 30KG")).toBeInTheDocument();
-        expect(within(dialog).getByText("Total (2 Items)")).toBeInTheDocument();
-        expect(within(dialog).getByText("13,27,650.00")).toBeInTheDocument();
+        expect(within(dialog).getAllByText("13,27,650").length).toBeGreaterThanOrEqual(2);
 
-        // Total row should appear right below TableHead and above item rows
-        const challanItemsTable = within(dialog).getByText("HSN").closest("table")!;
+        // Delivery Challan summary table shows Trip No instead of ST Inv Id
+        expect(within(dialog).queryByText("ST Inv Id")).not.toBeInTheDocument();
+        const challanSummaryTable = within(dialog).getByText("Vehicle No").closest("table")!;
+        expect(within(challanSummaryTable as HTMLElement).getByText("Trip No")).toBeInTheDocument();
+        expect(within(challanSummaryTable as HTMLElement).getByText("Driver Name")).toBeInTheDocument();
+
+        // Arrival Table 1 has Reason, Party, Address, Item, HSN, From Godown, To Godown, Qty, KGS, Rate, Amount, Transfer To + full popup scroll
+        const challanItemsTable = within(dialog).getByText("Transfer To").closest("table")!;
+        expect(within(challanItemsTable as HTMLElement).getByText("Reason")).toBeInTheDocument();
+        expect(within(challanItemsTable as HTMLElement).getByText("Party")).toBeInTheDocument();
+        expect(within(challanItemsTable as HTMLElement).getByText("Address")).toBeInTheDocument();
+        expect(within(challanItemsTable as HTMLElement).getByText("From Godown")).toBeInTheDocument();
+        expect(within(challanItemsTable as HTMLElement).getByText("To Godown")).toBeInTheDocument();
+        expect(within(challanItemsTable as HTMLElement).getByText("KGS")).toBeInTheDocument();
+        expect(within(challanItemsTable as HTMLElement).getAllByText("Smt Mill").length).toBeGreaterThan(0);
+        expect(within(challanItemsTable as HTMLElement).getAllByText("Main Godown").length).toBeGreaterThan(0);
         expect(within(challanItemsTable as HTMLElement).getAllByText("071310").length).toBeGreaterThan(0);
-        const challanTableContainer = challanItemsTable.closest(".MuiTableContainer-root");
         const dialogContent = dialog.querySelector(".MuiDialogContent-root");
-        expect(dialogContent).toHaveStyle({ overflow: "hidden" });
-        expect(challanTableContainer).toHaveStyle({ overflowY: "auto" });
-        const challanRows = within(challanItemsTable as HTMLElement).getAllByRole("row");
-        expect(challanRows[1]).toHaveTextContent("Total (2 Items)");
-        expect(challanRows[2]).toHaveTextContent("5-STAR WHITEGRAM-AA 30KG");
+        expect(dialogContent).toHaveStyle({ overflow: "auto" });
+
+        expect(within(dialog).getByText("HSN / SAC")).toBeInTheDocument();
+        expect(within(dialog).getByText("Taxable Value")).toBeInTheDocument();
+        expect(within(dialog).getByText(/Tax Amount \(in words\)/i)).toBeInTheDocument();
+        expect(within(dialog).getByText("Prepared By")).toBeInTheDocument();
+        expect(within(dialog).getByText("Grand Total")).toBeInTheDocument();
+        expect(within(dialog).getByText("Pack Details")).toBeInTheDocument();
+        expect(within(dialog).getByText("30 KG")).toBeInTheDocument();
+        expect(within(dialog).getByText("Bags : 334")).toBeInTheDocument();
+        expect(within(dialog).getByText("This is a Computer Generated Invoice")).toBeInTheDocument();
 
         expect(within(dialog).queryByText("S.M TRADERS")).not.toBeInTheDocument();
         expect(within(dialog).queryByText(/GSTIN:/)).not.toBeInTheDocument();

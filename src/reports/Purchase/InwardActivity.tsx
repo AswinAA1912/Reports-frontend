@@ -602,7 +602,11 @@ const InwardActivity: React.FC = () => {
     if (!activeHeader) return [];
     const set = new Set<string>();
     rawRows.forEach((row) => {
-      set.add(String(row[activeHeader] ?? ""));
+      const val = String(row[activeHeader] ?? "");
+      if (activeHeader === "Bill_Type" && (!val.trim() || /^unknown$/i.test(val.trim()))) {
+        return;
+      }
+      set.add(val);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [rawRows, activeHeader]);

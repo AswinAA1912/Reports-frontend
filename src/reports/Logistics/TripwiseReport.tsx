@@ -31,6 +31,7 @@ import FilterListIcon from "@mui/icons-material/FilterList";
 import SettingsIcon from "@mui/icons-material/Settings";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import FilterAltIcon from "@mui/icons-material/FilterAlt";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import { DndContext, closestCenter } from "@dnd-kit/core";
 import {
     SortableContext,
@@ -53,11 +54,14 @@ import {
     TripwiseReportService,
     TripDetailedDatasets,
     TripSheetExpandedRow,
+    TripOverviewMetrics,
     DeliveryChallanData,
     StaffAndAssetData,
     buildTripwiseReportData,
     buildDeliveryChallanFromTrip,
     buildStaffAndAssetFromTrip,
+    getTripwiseStaffCategoryColumnKey,
+    isTripwiseStaffCategoryColumnKey,
 } from "../../services/tripwiseReport.service";
 
 const formatNumber = (value: number, maxDecimals = 2): string =>
@@ -87,6 +91,8 @@ const DEFAULT_FIXED_COL_KEYS = new Set([
     "sno",
     "date",
     "type",
+    "tripType",
+    "billType",
     "driverName",
     "tripNo",
     "staffNamesDisplay",
@@ -102,29 +108,172 @@ const DEFAULT_FIXED_COL_KEYS = new Set([
 ]);
 
 const INITIAL_EXPANDED_COLUMNS: TripwiseExpandedColumn[] = [
-    { key: "sno", label: "S.No", width: "3.5%", minWidth: 50, align: "left", enabled: true, order: 0 },
-    { key: "date", label: "Date", width: "6.5%", minWidth: 92, align: "left", enabled: true, order: 1 },
-    { key: "type", label: "Type", width: "5.5%", minWidth: 78, align: "left", enabled: true, order: 2 },
-    { key: "driverName", label: "Driver Name", width: "9.5%", minWidth: 120, align: "left", enabled: true, order: 3 },
-    { key: "tripNo", label: "Trip No", width: "6%", minWidth: 72, align: "center", enabled: true, order: 4 },
-    { key: "staffNamesDisplay", label: "Staff Inv.", width: "12%", minWidth: 150, align: "left", enabled: true, order: 5 },
-    { key: "noOfStops", label: "No Of Stops", width: "6%", minWidth: 95, align: "center", enabled: true, order: 6, numeric: true },
-    { key: "vehicleNo", label: "Vehicle", width: "10.5%", minWidth: 140, align: "left", enabled: true, order: 7 },
-    { key: "totalKgs", label: "Total Kgs", width: "7.5%", minWidth: 95, align: "right", enabled: true, order: 8, numeric: true },
-    { key: "startTime", label: "Start Time", width: "6.5%", minWidth: 90, align: "center", enabled: true, order: 9 },
-    { key: "endTime", label: "End Time", width: "6.5%", minWidth: 90, align: "center", enabled: true, order: 10 },
-    { key: "duration", label: "Duration", width: "5%", minWidth: 78, align: "center", enabled: true, order: 11 },
-    { key: "startKms", label: "Start Kms", width: "5%", minWidth: 80, align: "center", enabled: true, order: 12 },
-    { key: "endKms", label: "End Kms", width: "5%", minWidth: 78, align: "center", enabled: true, order: 13 },
-    { key: "distance", label: "Distance", width: "5%", minWidth: 78, align: "center", enabled: true, order: 14 },
-    { key: "invNo", label: "Inv. No", width: "10%", minWidth: 140, align: "left", enabled: false, order: 15 },
-    { key: "voucherType", label: "Voucher Type", width: "10%", minWidth: 140, align: "left", enabled: false, order: 16 },
-    { key: "godownName", label: "Godown", width: "12%", minWidth: 160, align: "left", enabled: false, order: 17 },
-    { key: "staffInvolved", label: "Staff Count", width: "6%", minWidth: 95, align: "center", enabled: false, order: 18, numeric: true },
-    { key: "totalAmount", label: "Total Amount", width: "9%", minWidth: 115, align: "right", enabled: false, order: 19, numeric: true },
-    { key: "narration", label: "Narration", width: "14%", minWidth: 190, align: "left", enabled: false, order: 20 },
-    { key: "createdBy", label: "Created By", width: "9%", minWidth: 120, align: "left", enabled: false, order: 21 },
+    { key: "sno", label: "S.No", width: "3%", minWidth: 46, align: "left", enabled: true, order: 0 },
+    { key: "date", label: "Date", width: "5.5%", minWidth: 92, align: "left", enabled: true, order: 1 },
+    { key: "type", label: "Type", width: "4.5%", minWidth: 74, align: "left", enabled: true, order: 2 },
+    { key: "tripType", label: "Trip Type", width: "5.5%", minWidth: 90, align: "left", enabled: true, order: 3 },
+    { key: "billType", label: "Bill Type", width: "8%", minWidth: 130, align: "left", enabled: true, order: 4 },
+    { key: "driverName", label: "Driver Name", width: "7.5%", minWidth: 115, align: "left", enabled: true, order: 5 },
+    { key: "tripNo", label: "Trip No", width: "4.5%", minWidth: 68, align: "center", enabled: true, order: 6 },
+    { key: "staffNamesDisplay", label: "Staff Inv.", width: "10.5%", minWidth: 140, align: "left", enabled: true, order: 7 },
+    { key: "noOfStops", label: "No Of Stops", width: "5%", minWidth: 90, align: "center", enabled: true, order: 8, numeric: true },
+    { key: "vehicleNo", label: "Vehicle", width: "9.5%", minWidth: 135, align: "left", enabled: true, order: 9 },
+    { key: "totalKgs", label: "Total Kgs", width: "6.5%", minWidth: 90, align: "right", enabled: true, order: 10, numeric: true },
+    { key: "startTime", label: "Start Time", width: "5.5%", minWidth: 86, align: "center", enabled: true, order: 11 },
+    { key: "endTime", label: "End Time", width: "5.5%", minWidth: 86, align: "center", enabled: true, order: 12 },
+    { key: "duration", label: "Duration", width: "4.5%", minWidth: 74, align: "center", enabled: true, order: 13 },
+    { key: "startKms", label: "Start Kms", width: "5%", minWidth: 78, align: "center", enabled: true, order: 14 },
+    { key: "endKms", label: "End Kms", width: "5%", minWidth: 76, align: "center", enabled: true, order: 15 },
+    { key: "distance", label: "Distance", width: "5.5%", minWidth: 78, align: "center", enabled: true, order: 16 },
+    { key: "invNo", label: "Inv. No", width: "10%", minWidth: 140, align: "left", enabled: false, order: 17 },
+    { key: "voucherType", label: "Voucher Type", width: "10%", minWidth: 140, align: "left", enabled: false, order: 18 },
+    { key: "godownName", label: "Godown", width: "12%", minWidth: 160, align: "left", enabled: false, order: 19 },
+    { key: "staffInvolved", label: "Staff Count", width: "6%", minWidth: 95, align: "center", enabled: false, order: 20, numeric: true },
+    { key: "totalAmount", label: "Total Amount", width: "9%", minWidth: 115, align: "right", enabled: false, order: 21, numeric: true },
+    { key: "narration", label: "Narration", width: "14%", minWidth: 190, align: "left", enabled: false, order: 22 },
+    { key: "createdBy", label: "Created By", width: "9%", minWidth: 120, align: "left", enabled: false, order: 23 },
 ];
+
+const SKIPPED_DYNAMIC_TRIP_KEYS = new Set([
+    "id",
+    "transId",
+    "sNo",
+    "sno",
+    "date",
+    "type",
+    "tripType",
+    "billType",
+    "driverName",
+    "tripNo",
+    "staffInvolved",
+    "staffDetails",
+    "staffNames",
+    "staffNamesDisplay",
+    "staffSummary",
+    "noOfStops",
+    "vehicleNo",
+    "totalKgs",
+    "totalActKgs",
+    "totalAmount",
+    "itemCount",
+    "startTime",
+    "endTime",
+    "duration",
+    "durationMinutes",
+    "startKms",
+    "endKms",
+    "distance",
+    "numericDistance",
+    "cost",
+    "godownName",
+    "fromGodown",
+    "toGodown",
+    "narration",
+    "createdBy",
+    "invNo",
+    "voucherType",
+    "rawItems",
+    // Exact raw API aliases already mapped to curated base columns above
+    "Stock_Journal_date",
+    "Trip_type",
+    "Bill_type",
+    "BillType",
+    "Trip_No",
+    "Vehicle_No",
+    "Inv_no",
+    "Stock_Journal_Voucher_type",
+    "Godown_Name",
+    "FROM_Godown",
+    "To_Godown",
+    "TO_Godown",
+    "Narration",
+    "Created_By",
+    "Qty",
+    "Amt",
+    "StartTime",
+    "EndTime",
+    "Trip_ST_KM",
+    "Trip_EN_KM",
+    "Trip_Tot_Kms",
+]);
+
+const generateTripwiseExpandedColumns = (
+    rows: TripSheetExpandedRow[],
+    staffCategories: string[] = []
+): TripwiseExpandedColumn[] => {
+    const existingKeys = new Set(INITIAL_EXPANDED_COLUMNS.map((c) => c.key));
+
+    const staffCatCols: TripwiseExpandedColumn[] = [];
+    staffCategories.forEach((cat) => {
+        const key = getTripwiseStaffCategoryColumnKey(cat);
+        if (existingKeys.has(key)) return;
+        existingKeys.add(key);
+        staffCatCols.push({
+            key,
+            label: cat,
+            width: "10%",
+            minWidth: 130,
+            align: "left",
+            enabled: false,
+            order: INITIAL_EXPANDED_COLUMNS.length + staffCatCols.length,
+        });
+    });
+
+    const dynamicApiCols: TripwiseExpandedColumn[] = [];
+    rows.forEach((row) => {
+        if (!row || typeof row !== "object") return;
+        Object.entries(row).forEach(([key, val]) => {
+            if (
+                SKIPPED_DYNAMIC_TRIP_KEYS.has(key) ||
+                existingKeys.has(key) ||
+                isTripwiseStaffCategoryColumnKey(key)
+            ) {
+                return;
+            }
+            if (val !== null && typeof val === "object") return;
+            existingKeys.add(key);
+            const isIdLike = /(^|_)Id$/i.test(key) || key === "Created_By";
+            const isNum = !isIdLike && typeof val === "number";
+            const formattedLabel =
+                key === "BillType"
+                    ? "BillType"
+                    : key
+                        .replace(/_/g, " ")
+                        .replace(/\b\w/g, (c) => c.toUpperCase());
+            dynamicApiCols.push({
+                key,
+                label: formattedLabel,
+                width: "10%",
+                minWidth: isNum ? 105 : 140,
+                align: isNum ? "right" : "left",
+                enabled: false,
+                order:
+                    INITIAL_EXPANDED_COLUMNS.length +
+                    staffCatCols.length +
+                    dynamicApiCols.length,
+                numeric: isNum,
+            });
+        });
+    });
+
+    return [...INITIAL_EXPANDED_COLUMNS, ...staffCatCols, ...dynamicApiCols];
+};
+
+const mergeTripwiseExpandedColumns = (
+    generatedCols: TripwiseExpandedColumn[],
+    currentCols: TripwiseExpandedColumn[]
+): TripwiseExpandedColumn[] => {
+    return generatedCols.map((col) => {
+        const existing = currentCols.find((c) => c.key === col.key);
+        return existing
+            ? {
+                ...col,
+                enabled: existing.enabled,
+                order: existing.order,
+            }
+            : col;
+    });
+};
 
 const SortableColumnItem: React.FC<{
     column: TripwiseExpandedColumn;
@@ -206,6 +355,8 @@ const TripwiseReport: React.FC = () => {
     const [page, setPage] = useState<number>(1);
     const [rowsPerPage, setRowsPerPage] = useState<number>(100);
 
+    // Abstract Overview Accordion States
+
     // Filter Drawer States (Day-wise default: today -> today)
     const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
     const [fromDate, setFromDate] = useState<string>(today);
@@ -237,6 +388,7 @@ const TripwiseReport: React.FC = () => {
     const [dialogOpen, setDialogOpen] = useState<boolean>(false);
     const [popupTab, setPopupTab] = useState<"challan" | "staff">("challan");
     const [challanData, setChallanData] = useState<DeliveryChallanData | null>(null);
+    const [challanLoading, setChallanLoading] = useState<boolean>(false);
     const [staffData, setStaffData] = useState<StaffAndAssetData | null>(null);
 
     const loadReportData = useCallback(async () => {
@@ -279,10 +431,15 @@ const TripwiseReport: React.FC = () => {
         };
     }, []);
 
-    const { abstractMetrics, expandedRows, godownOptions } = useMemo(
+    const { abstractMetrics, expandedRows, godownOptions, staffCategories } = useMemo(
         () => buildTripwiseReportData(datasets, selectedGodown),
         [datasets, selectedGodown]
     );
+
+    useEffect(() => {
+        const generated = generateTripwiseExpandedColumns(expandedRows, staffCategories);
+        setExpandedColumns((prev) => mergeTripwiseExpandedColumns(generated, prev));
+    }, [expandedRows, staffCategories]);
 
     const godownDropdownOptions = useMemo(() => {
         const merged = new Set<string>();
@@ -310,7 +467,11 @@ const TripwiseReport: React.FC = () => {
                     if (row.staffNames.length === 0) return selected.includes("-");
                     return row.staffNames.some((name) => selected.includes(name));
                 }
-                const cellVal = String((row as any)[key] ?? "-");
+                const rawVal = (row as any)[key];
+                const cellVal =
+                    rawVal === undefined || rawVal === null || String(rawVal).trim() === ""
+                        ? "-"
+                        : String(rawVal);
                 return selected.includes(cellVal);
             })
         );
@@ -326,9 +487,14 @@ const TripwiseReport: React.FC = () => {
 
     const useFixedTableLayout = useMemo(
         () =>
-            enabledExpandedColumns.length <= 15 &&
+            enabledExpandedColumns.length <= 17 &&
             enabledExpandedColumns.every((c) => DEFAULT_FIXED_COL_KEYS.has(c.key)),
         [enabledExpandedColumns]
+    );
+
+    const numericColumnKeys = useMemo(
+        () => expandedColumns.filter((c) => c.numeric).map((c) => c.key),
+        [expandedColumns]
     );
 
     const {
@@ -343,12 +509,7 @@ const TripwiseReport: React.FC = () => {
         openFilter: openNumFilter,
         clearRangeFilter: clearNumRangeFilter,
         filteredAndSortedData: filteredExpandedRows,
-    } = useNumericalFilter(columnFilteredRows, [
-        "noOfStops",
-        "totalKgs",
-        "staffInvolved",
-        "totalAmount",
-    ]);
+    } = useNumericalFilter(columnFilteredRows, numericColumnKeys);
 
     useEffect(() => {
         setPage(1);
@@ -370,7 +531,11 @@ const TripwiseReport: React.FC = () => {
                     row.staffNames.forEach((n) => set.add(n));
                 }
             } else {
-                const val = String((row as any)[activeHeaderKey] ?? "-");
+                const rawVal = (row as any)[activeHeaderKey];
+                const val =
+                    rawVal === undefined || rawVal === null || String(rawVal).trim() === ""
+                        ? "-"
+                        : String(rawVal);
                 set.add(val);
             }
         });
@@ -391,12 +556,26 @@ const TripwiseReport: React.FC = () => {
         setHeaderFilterAnchor(e.currentTarget);
     };
 
-    const handleRowClick = (row: TripSheetExpandedRow) => {
+    const handleRowClick = async (row: TripSheetExpandedRow) => {
         setSelectedTrip(row);
         setChallanData(buildDeliveryChallanFromTrip(row));
         setStaffData(buildStaffAndAssetFromTrip(row));
         setPopupTab("challan");
         setDialogOpen(true);
+
+        const tripIdParam = row.transId || row.id;
+        if (!tripIdParam) return;
+        setChallanLoading(true);
+        try {
+            const challanDataset = await TripwiseReportService.getTripDetailedChallan(tripIdParam);
+            if (challanDataset?.TripDetails && challanDataset.TripDetails.length > 0) {
+                setChallanData(buildDeliveryChallanFromTrip(row, challanDataset));
+            }
+        } catch (err) {
+            console.error("Failed to load tripDetailedChallan:", err);
+        } finally {
+            setChallanLoading(false);
+        }
     };
 
     const handleApplyFilters = () => {
@@ -405,6 +584,27 @@ const TripwiseReport: React.FC = () => {
         setSelectedGodown(tempGodown);
         setDrawerOpen(false);
     };
+
+    const buildOverviewExportRows = (label: string, m: TripOverviewMetrics): any[][] => [
+        [label, m.totalTrips, `${formatNumber(m.totalTonnage)} kg`],
+        ["  Total Trips", "-", m.totalTrips],
+        ["  Total Trip Tonnage", "-", `${formatNumber(m.totalTonnage)} kg`],
+        ["  Total Stock Value", "-", `Rs. ${formatCurrency(m.totalAmount)}`],
+        [
+            "  Total Distance",
+            "-",
+            m.totalDistanceKm > 0 ? `${formatNumber(m.totalDistanceKm)} km` : "0 km",
+        ],
+        [
+            "  Total Staff Involved",
+            "-",
+            `${m.totalStaffInvolved}${m.totalStaffAssignments > 0 ? ` (${m.totalStaffAssignments} entries)` : ""
+            }`,
+        ],
+        ["  Total Durations (Sum)", "-", m.totalDuration],
+        ["  Total Trip Cost", "-", m.totalTripCost],
+        ["  Average Cost per Tonnage", "-", m.averageCostPerTonnage],
+    ];
 
     const buildAbstractExportData = () => {
         const headers = ["Metric", "Trips", "Value / Tonnage"];
@@ -434,27 +634,15 @@ const TripwiseReport: React.FC = () => {
                 abstractMetrics.totalTrips,
                 `${formatNumber(abstractMetrics.totalTonnage)} kg`,
             ],
-            ["Total Trips", "-", abstractMetrics.totalTrips],
-            ["Total Line Items", "-", abstractMetrics.totalItems],
-            ["Total Stock Value", "-", `Rs. ${formatCurrency(abstractMetrics.totalAmount)}`],
-            [
-                "Total Distance",
-                "-",
-                abstractMetrics.totalDistanceKm > 0
-                    ? `${formatNumber(abstractMetrics.totalDistanceKm)} km`
-                    : "0 km",
-            ],
-            [
-                "Total Staff Involved",
-                "-",
-                `${abstractMetrics.totalStaffInvolved}${abstractMetrics.totalStaffAssignments > 0
-                    ? ` (${abstractMetrics.totalStaffAssignments} entries)`
-                    : ""
-                }`,
-            ],
-            ["Total Durations (Sum)", "-", abstractMetrics.totalDuration],
-            ["Total Trip Cost", "-", abstractMetrics.totalTripCost],
-            ["Average Cost per Tonnage", "-", abstractMetrics.averageCostPerTonnage],
+            ...buildOverviewExportRows(
+                "Overall Trip Overview",
+                abstractMetrics.overallOverview
+            ),
+            ...buildOverviewExportRows(
+                "Inventory Trip Overview",
+                abstractMetrics.inventoryOverview
+            ),
+            ...buildOverviewExportRows("Sales Trip Overview", abstractMetrics.salesOverview),
         ];
         return { headers, rows };
     };
@@ -696,7 +884,7 @@ const TripwiseReport: React.FC = () => {
                             </Table>
                         </Paper>
 
-                        {/* Additional Summary Table */}
+                        {/* Additional Summary (Expandable Inventory & Sales Trip Overviews) */}
                         <Paper
                             sx={{
                                 border: borderStyle,
@@ -711,105 +899,96 @@ const TripwiseReport: React.FC = () => {
                                 </Typography>
                             </Box>
 
-                            <Table size="small">
-                                <TableHead>
-                                    <TableRow sx={{ bgcolor: "#f1f5f9" }}>
-                                        <TableCell sx={{ fontWeight: 700, fontSize: "0.82rem" }}>
-                                            Inventory Trip Overview
-                                        </TableCell>
-                                        <TableCell
-                                            align="right"
-                                            sx={{ fontWeight: 700, fontSize: "0.82rem" }}
-                                        >
-                                            Value
-                                        </TableCell>
-                                    </TableRow>
-                                </TableHead>
-                                <TableBody>
-                                    <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>Total Trips</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
-                                            {abstractMetrics.totalTrips.toLocaleString("en-IN")}
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>
-                                            Total Trip Tonnage
-                                        </TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
-                                            {formatNumber(abstractMetrics.totalTonnage)} kg
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>
-                                            Total Line Items
-                                        </TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 600 }}>
-                                            {abstractMetrics.totalItems.toLocaleString("en-IN")}
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>
-                                            Total Stock Value
-                                        </TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 600 }}>
-                                            ₹{formatCurrency(abstractMetrics.totalAmount)}
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>
-                                            Total Distance
-                                        </TableCell>
-                                        <TableCell align="right">
-                                            {abstractMetrics.totalDistanceKm > 0
-                                                ? `${formatNumber(abstractMetrics.totalDistanceKm)} km`
-                                                : "0 km"}
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>
-                                            Total Staff Involved
-                                        </TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 600 }}>
-                                            {abstractMetrics.totalStaffInvolved.toLocaleString("en-IN")}
-                                            {abstractMetrics.totalStaffAssignments > 0
-                                                ? ` (${abstractMetrics.totalStaffAssignments.toLocaleString("en-IN")} entries)`
-                                                : ""}
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell
-                                            sx={{
-                                                fontSize: "0.82rem",
-                                            }}
-                                        >
-                                            Total Durations (Sum)
-                                        </TableCell>
-                                        <TableCell
-                                            align="right"
+                            {[
+                                {
+                                    title: "Overall Trip Overview",
+                                    metrics: abstractMetrics.overallOverview,
+                                },
+                                {
+                                    title: "Inventory Trip Overview",
+                                    metrics: abstractMetrics.inventoryOverview,
+                                },
+                                {
+                                    title: "Sales Trip Overview",
+                                    metrics: abstractMetrics.salesOverview,
+                                },
+                            ].map((section, secIdx) => (
+                                <Box
+                                    key={section.title}
+                                    sx={{
+                                        borderTop: secIdx > 0 ? borderStyle : "none",
+                                    }}
+                                >
+                                    <Box
+                                        sx={{
+                                            bgcolor: "#f1f5f9",
+                                            px: 1.5,
+                                            py: 1,
+                                            display: "flex",
+                                            alignItems: "center",
+                                            justifyContent: "space-between",
+                                            userSelect: "none",
+                                        }}
+                                    >
+                                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.8 }}>
+                                            <ExpandMoreIcon sx={{ fontSize: 18, color: themeNavy }} />
+                                            <Typography sx={{ fontWeight: 700, fontSize: "0.84rem", color: "#0f172a" }}>
+                                                {section.title}
+                                            </Typography>
+                                        </Box>
+                                        <Typography sx={{ fontWeight: 700, fontSize: "0.8rem", color: themeNavy }}>
+                                            {section.metrics.totalTrips.toLocaleString("en-IN")} trips |{" "}
+                                            {formatNumber(section.metrics.totalTonnage)} kg
+                                        </Typography>
+                                    </Box>
 
-                                        >
-                                            {abstractMetrics.totalDuration}
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>
-                                            Total Trip Cost
-                                        </TableCell>
-                                        <TableCell align="right">
-                                            {abstractMetrics.totalTripCost}
-                                        </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                        <TableCell sx={{ fontSize: "0.82rem" }}>
-                                            Average Cost per Tonnage
-                                        </TableCell>
-                                        <TableCell align="right">
-                                            {abstractMetrics.averageCostPerTonnage}
-                                        </TableCell>
-                                    </TableRow>
-                                </TableBody>
-                            </Table>
+                                    <Table size="small">
+                                        <TableBody>
+                                            <TableRow>
+                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trips</TableCell>
+                                                <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                    {section.metrics.totalTrips.toLocaleString("en-IN")}
+                                                </TableCell>
+                                            </TableRow>
+                                            <TableRow>
+                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trip Tonnage</TableCell>
+                                                <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                    {formatNumber(section.metrics.totalTonnage)} kg
+                                                </TableCell>
+                                            </TableRow>
+                                            <TableRow>
+                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Distance</TableCell>
+                                                <TableCell align="right">
+                                                    {section.metrics.totalDistanceKm > 0
+                                                        ? `${formatNumber(section.metrics.totalDistanceKm)} km`
+                                                        : "0 km"}
+                                                </TableCell>
+                                            </TableRow>
+                                            <TableRow>
+                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Staff Involved</TableCell>
+                                                <TableCell align="right" sx={{ fontWeight: 600 }}>
+                                                    {section.metrics.totalStaffInvolved.toLocaleString("en-IN")}
+                                                    {section.metrics.totalStaffAssignments > 0
+                                                        ? ` (${section.metrics.totalStaffAssignments.toLocaleString("en-IN")} entries)`
+                                                        : ""}
+                                                </TableCell>
+                                            </TableRow>
+                                            <TableRow>
+                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Durations (Sum)</TableCell>
+                                                <TableCell align="right">{section.metrics.totalDuration}</TableCell>
+                                            </TableRow>
+                                            <TableRow>
+                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trip Cost</TableCell>
+                                                <TableCell align="right">{section.metrics.totalTripCost}</TableCell>
+                                            </TableRow>
+                                            <TableRow>
+                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Average Cost per Tonnage</TableCell>
+                                                <TableCell align="right">{section.metrics.averageCostPerTonnage}</TableCell>
+                                            </TableRow>
+                                        </TableBody>
+                                    </Table>
+                                </Box>
+                            ))}
                         </Paper>
                     </Box>
                 ) : (
@@ -1031,7 +1210,19 @@ const TripwiseReport: React.FC = () => {
                                                                     {(row as any)[col.key]}
                                                                 </TableCell>
                                                             );
-                                                        default:
+                                                        default: {
+                                                            const rawCellVal = (row as any)[col.key];
+                                                            const displayCellVal =
+                                                                rawCellVal === undefined ||
+                                                                    rawCellVal === null ||
+                                                                    String(rawCellVal).trim() === ""
+                                                                    ? "-"
+                                                                    : rawCellVal;
+                                                            const isWrapCol =
+                                                                col.key === "narration" ||
+                                                                col.key === "Product_Name" ||
+                                                                col.key === "Batch_No" ||
+                                                                col.key === "HSN_Code";
                                                             return (
                                                                 <TableCell
                                                                     key={col.key}
@@ -1039,16 +1230,19 @@ const TripwiseReport: React.FC = () => {
                                                                     sx={{
                                                                         fontSize: "0.72rem",
                                                                         minWidth: useFixedTableLayout ? undefined : col.minWidth,
+                                                                        maxWidth:
+                                                                            !useFixedTableLayout && isWrapCol ? 260 : undefined,
                                                                         whiteSpace: useFixedTableLayout
                                                                             ? undefined
-                                                                            : col.key === "narration"
+                                                                            : isWrapCol
                                                                                 ? "normal"
                                                                                 : "nowrap",
                                                                     }}
                                                                 >
-                                                                    {(row as any)[col.key] ?? "-"}
+                                                                    {displayCellVal}
                                                                 </TableCell>
                                                             );
+                                                        }
                                                     }
                                                 })}
                                             </TableRow>
@@ -1200,145 +1394,338 @@ const TripwiseReport: React.FC = () => {
                         minHeight: 0,
                         display: "flex",
                         flexDirection: "column",
-                        overflow: popupTab === "challan" ? "hidden" : "auto",
+                        overflow: "auto",
                     }}
                 >
                     {popupTab === "challan" && challanData ? (
-                        /* TAB 1: DELIVERY CHALLAN (Item-wise listing with table-only scroll) */
+                        /* TAB 1: DELIVERY CHALLAN (Full popup scroll, Arrival Type vs Sales Trip Sheet) */
                         <Paper
                             sx={{
-                                p: 2.5,
+                                p: 2,
                                 bgcolor: "#fff",
                                 border: borderStyle,
                                 borderRadius: 1.5,
-                                flex: 1,
-                                minHeight: 0,
                                 display: "flex",
                                 flexDirection: "column",
-                                overflow: "hidden",
                             }}
                         >
-                            <Box
-                                sx={{
-                                    bgcolor: "#f8fafc",
-                                    p: 1,
-                                    borderRadius: 1,
-                                    mb: 1.5,
-                                    border: "1px dashed #cbd5e1",
-                                    fontSize: "0.78rem",
-                                    flexShrink: 0,
-                                }}
-                            >
-                                <strong>Reason for Transfer:</strong> {challanData.reasonForTransfer}
-                                {challanData.narration && challanData.narration !== "-" && (
-                                    <Box sx={{ mt: 0.4, color: "#475569" }}>
-                                        <strong>Narration:</strong> {challanData.narration}
-                                    </Box>
-                                )}
-                            </Box>
+                            {challanLoading && (
+                                <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1, flexShrink: 0 }}>
+                                    <CircularProgress size={16} />
+                                    <Typography sx={{ fontSize: "0.75rem", color: "#475569" }}>
+                                        Loading delivery challan details...
+                                    </Typography>
+                                </Box>
+                            )}
 
+                            {/* Top Metadata Table (with optional Sales Banner) */}
                             <Table
                                 size="small"
                                 sx={{
-                                    mb: 1.5,
+                                    mb: 1,
                                     flexShrink: 0,
-                                    "& th, & td": { py: 0.5, fontSize: "0.75rem", border: "1px solid #e2e8f0" },
+                                    "& th, & td": { py: 0.45, px: 1, fontSize: "0.73rem", border: "1px solid #e2e8f0" },
                                 }}
                             >
                                 <TableHead>
+                                    {challanData.isSales && (
+                                        <TableRow sx={{ bgcolor: "#f8fafc" }}>
+                                            <TableCell colSpan={8} align="center" sx={{ fontWeight: 700 }}>
+                                                Reason for Transfer - {challanData.reasonForTransfer}
+                                            </TableCell>
+                                        </TableRow>
+                                    )}
                                     <TableRow sx={{ bgcolor: "#f8fafc" }}>
-                                        <TableCell>Vehicle No</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>Vehicle No</TableCell>
                                         <TableCell sx={{ fontWeight: 700 }}>{challanData.vehicleNo}</TableCell>
-                                        <TableCell>Driver Name</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>
+                                            {challanData.isSales ? "Delivery Person" : "Driver Name"}
+                                        </TableCell>
                                         <TableCell sx={{ fontWeight: 700 }}>{challanData.driverName}</TableCell>
-                                        <TableCell>Start Time</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>Start Time</TableCell>
                                         <TableCell>{challanData.startTime}</TableCell>
-                                        <TableCell>Start KM</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>Start KM</TableCell>
                                         <TableCell>{challanData.startKm}</TableCell>
                                     </TableRow>
                                     <TableRow sx={{ bgcolor: "#f8fafc" }}>
-                                        <TableCell>ST Inv Id</TableCell>
-                                        <TableCell sx={{ fontWeight: 700 }}>{challanData.stInvId}</TableCell>
-                                        <TableCell>LoadMan</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>Trip No</TableCell>
+                                        <TableCell sx={{ fontWeight: 700 }}>{challanData.tripNo}</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>LoadMan</TableCell>
                                         <TableCell>{challanData.loadMan}</TableCell>
-                                        <TableCell>End Time</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>End Time</TableCell>
                                         <TableCell>{challanData.endTime}</TableCell>
-                                        <TableCell>End KM</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>End KM</TableCell>
                                         <TableCell>{challanData.endKm}</TableCell>
                                     </TableRow>
                                 </TableHead>
                             </Table>
 
+                            {/* Table 1: Item-wise Details */}
                             <TableContainer
                                 sx={{
-                                    flex: 1,
-                                    minHeight: 0,
-                                    overflowY: "auto",
                                     overflowX: "auto",
                                     border: "1px solid #e2e8f0",
-                                    borderRadius: 1,
+                                    borderRadius: 0.5,
+                                    mb: 1,
                                 }}
                             >
                                 <Table
                                     size="small"
-                                    stickyHeader
                                     sx={{
-                                        "& th": { bgcolor: "#f1f5f9", fontWeight: 700, fontSize: "0.75rem" },
-                                        "& td": { fontSize: "0.75rem" },
+                                        "& th": {
+                                            bgcolor: "#f8fafc",
+                                            fontWeight: 700,
+                                            fontSize: "0.72rem",
+                                            py: 0.5,
+                                            px: 1,
+                                            borderBottom: "1px solid #e2e8f0",
+                                            borderRight: "1px solid #e2e8f0",
+                                        },
+                                        "& td": {
+                                            fontSize: "0.72rem",
+                                            py: 0.45,
+                                            px: 1,
+                                            borderBottom: "1px solid #e2e8f0",
+                                            borderRight: "1px solid #e2e8f0",
+                                        },
                                     }}
                                 >
-                                    <TableHead>
-                                        <TableRow>
-                                            <TableCell>#</TableCell>
-                                            <TableCell>Item</TableCell>
-                                            <TableCell>HSN</TableCell>
-                                            <TableCell align="right">Qty</TableCell>
-                                            <TableCell align="right">KGS</TableCell>
-                                            <TableCell align="right">Rate</TableCell>
-                                            <TableCell align="right">Amount</TableCell>
-                                            <TableCell>Transfer To</TableCell>
-                                        </TableRow>
-                                    </TableHead>
-                                    <TableBody>
-                                        <TableRow
-                                            sx={{
-                                                bgcolor: "#f1f5f9",
-                                                fontWeight: 700,
-                                                position: "sticky",
-                                                top: 33,
-                                                zIndex: 1,
-                                            }}
-                                        >
-                                            <TableCell colSpan={3} sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>
-                                                Total ({challanData.items.length} Items)
-                                            </TableCell>
-                                            <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>
-                                                {formatNumber(challanData.items.reduce((s, i) => s + i.qty, 0))}
-                                            </TableCell>
-                                            <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>
-                                                {formatNumber(challanData.items.reduce((s, i) => s + i.kgs, 0))}
-                                            </TableCell>
-                                            <TableCell sx={{ bgcolor: "#f1f5f9" }} />
-                                            <TableCell align="right" sx={{ fontWeight: 700, bgcolor: "#f1f5f9" }}>
-                                                {formatCurrency(challanData.items.reduce((s, i) => s + i.amount, 0))}
-                                            </TableCell>
-                                            <TableCell sx={{ bgcolor: "#f1f5f9" }} />
-                                        </TableRow>
-                                        {challanData.items.map((it, idx) => (
-                                            <TableRow key={idx}>
-                                                <TableCell>{it.sNo}</TableCell>
-                                                <TableCell sx={{ fontWeight: 600 }}>{it.item}</TableCell>
-                                                <TableCell>{it.hsn}</TableCell>
-                                                <TableCell align="right">{formatNumber(it.qty)}</TableCell>
-                                                <TableCell align="right">{formatNumber(it.kgs)}</TableCell>
-                                                <TableCell align="right">{formatCurrency(it.rate)}</TableCell>
-                                                <TableCell align="right">{formatCurrency(it.amount)}</TableCell>
-                                                <TableCell>{it.transferTo}</TableCell>
-                                            </TableRow>
-                                        ))}
-                                    </TableBody>
+                                    {challanData.isSales ? (
+                                        <>
+                                            <TableHead>
+                                                <TableRow>
+                                                    <TableCell>#</TableCell>
+                                                    <TableCell>Invoice_No</TableCell>
+                                                    <TableCell>Do_Date</TableCell>
+                                                    <TableCell>Party</TableCell>
+                                                    <TableCell>Transporter</TableCell>
+                                                    <TableCell>Item</TableCell>
+                                                    <TableCell>HSN</TableCell>
+                                                    <TableCell>From Godown</TableCell>
+                                                    <TableCell>To Godown</TableCell>
+                                                    <TableCell align="right">Act_Qty</TableCell>
+                                                    <TableCell align="right">Bill_Qty</TableCell>
+                                                    <TableCell align="right">Rate</TableCell>
+                                                    <TableCell align="right">Amount</TableCell>
+                                                </TableRow>
+                                            </TableHead>
+                                            <TableBody>
+                                                {challanData.items.map((it, idx) => (
+                                                    <TableRow key={idx}>
+                                                        <TableCell>{it.sNo}</TableCell>
+                                                        <TableCell>{it.invNo}</TableCell>
+                                                        <TableCell>{it.date}</TableCell>
+                                                        <TableCell>{it.party}</TableCell>
+                                                        <TableCell>{it.transporter}</TableCell>
+                                                        <TableCell sx={{ fontWeight: 600 }}>{it.item}</TableCell>
+                                                        <TableCell>{it.hsn}</TableCell>
+                                                        <TableCell>{it.fromGodown}</TableCell>
+                                                        <TableCell>{it.transferTo}</TableCell>
+                                                        <TableCell align="right">{formatNumber(it.actQty)}</TableCell>
+                                                        <TableCell align="right">{formatNumber(it.billQty)}</TableCell>
+                                                        <TableCell align="right">{formatNumber(it.rate)}</TableCell>
+                                                        <TableCell align="right">{formatNumber(it.amount)}</TableCell>
+                                                    </TableRow>
+                                                ))}
+                                                <TableRow sx={{ bgcolor: "#f8fafc" }}>
+                                                    <TableCell colSpan={9} align="right" sx={{ fontWeight: 700 }}>
+                                                        Total
+                                                    </TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                        {formatNumber(challanData.items.reduce((s, i) => s + i.actQty, 0))}
+                                                    </TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                        {formatNumber(challanData.items.reduce((s, i) => s + i.billQty, 0))}
+                                                    </TableCell>
+                                                    <TableCell />
+                                                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                        {formatNumber(challanData.taxableValue)}
+                                                    </TableCell>
+                                                </TableRow>
+                                            </TableBody>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <TableHead>
+                                                <TableRow>
+                                                    <TableCell>#</TableCell>
+                                                    <TableCell>Reason</TableCell>
+                                                    <TableCell>Party</TableCell>
+                                                    <TableCell>Address</TableCell>
+                                                    <TableCell>Item</TableCell>
+                                                    <TableCell>HSN</TableCell>
+                                                    <TableCell>From Godown</TableCell>
+                                                    <TableCell>To Godown</TableCell>
+                                                    <TableCell align="right">Qty</TableCell>
+                                                    <TableCell align="right">KGS</TableCell>
+                                                    <TableCell align="right">Rate</TableCell>
+                                                    <TableCell align="right">Amount</TableCell>
+                                                    <TableCell>Transfer To</TableCell>
+                                                </TableRow>
+                                            </TableHead>
+                                            <TableBody>
+                                                {challanData.items.map((it, idx) => (
+                                                    <TableRow key={idx}>
+                                                        <TableCell>{it.sNo}</TableCell>
+                                                        <TableCell>{it.reason}</TableCell>
+                                                        <TableCell>{it.party}</TableCell>
+                                                        <TableCell>{it.address}</TableCell>
+                                                        <TableCell sx={{ fontWeight: 600 }}>{it.item}</TableCell>
+                                                        <TableCell>{it.hsn}</TableCell>
+                                                        <TableCell>{it.fromGodown}</TableCell>
+                                                        <TableCell>{it.transferTo}</TableCell>
+                                                        <TableCell align="right">{formatNumber(it.qty)}</TableCell>
+                                                        <TableCell align="right">{formatNumber(it.kgs)}</TableCell>
+                                                        <TableCell align="right">{formatNumber(it.rate)}</TableCell>
+                                                        <TableCell align="right">{formatNumber(it.amount)}</TableCell>
+                                                        <TableCell>{it.transferTo}</TableCell>
+                                                    </TableRow>
+                                                ))}
+                                                <TableRow sx={{ bgcolor: "#f8fafc" }}>
+                                                    <TableCell colSpan={8} sx={{ fontWeight: 700 }}>
+                                                        Total: {challanData.totalInWords}
+                                                    </TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                        {formatNumber(challanData.items.reduce((s, i) => s + i.qty, 0))}
+                                                    </TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                        {formatNumber(challanData.items.reduce((s, i) => s + i.kgs, 0))}
+                                                    </TableCell>
+                                                    <TableCell />
+                                                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                        {formatNumber(challanData.taxableValue)}
+                                                    </TableCell>
+                                                    <TableCell />
+                                                </TableRow>
+                                            </TableBody>
+                                        </>
+                                    )}
                                 </Table>
                             </TableContainer>
+
+                            {/* Table 2: HSN / SAC Tax Summary */}
+                            <Table
+                                size="small"
+                                sx={{
+                                    mb: 1,
+                                    flexShrink: 0,
+                                    "& th, & td": { py: 0.45, px: 1, fontSize: "0.72rem", border: "1px solid #e2e8f0" },
+                                }}
+                            >
+                                <TableHead>
+                                    <TableRow sx={{ bgcolor: "#f8fafc" }}>
+                                        <TableCell align="center" sx={{ fontWeight: 600 }}>HSN / SAC</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 600 }}>Taxable Value</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 600 }}>IGST</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 600 }}>CGST</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 600 }}>SGST</TableCell>
+                                        <TableCell align="center" sx={{ fontWeight: 600 }}>
+                                            {challanData.isSales ? "Total Tax" : "Total"}
+                                        </TableCell>
+                                    </TableRow>
+                                </TableHead>
+                                <TableBody>
+                                    {challanData.hsnSummary.map((h, idx) => (
+                                        <TableRow key={idx}>
+                                            <TableCell align="right">{h.hsn}</TableCell>
+                                            <TableCell align="right">{formatNumber(h.taxableValue)}</TableCell>
+                                            <TableCell align="right">{formatNumber(h.igst)}</TableCell>
+                                            <TableCell align="right">{formatNumber(h.cgst)}</TableCell>
+                                            <TableCell align="right">{formatNumber(h.sgst)}</TableCell>
+                                            <TableCell align="right">{formatNumber(h.totalTax)}</TableCell>
+                                        </TableRow>
+                                    ))}
+                                    <TableRow sx={{ bgcolor: "#f8fafc" }}>
+                                        <TableCell align="right" sx={{ fontWeight: 700 }}>Total</TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                            {formatNumber(challanData.taxableValue)}
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                            {formatNumber(challanData.igst)}
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                            {formatNumber(challanData.cgst)}
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                            {formatNumber(challanData.sgst)}
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                            {formatNumber(challanData.totalTax)}
+                                        </TableCell>
+                                    </TableRow>
+                                    <TableRow>
+                                        <TableCell colSpan={6} sx={{ fontWeight: 700 }}>
+                                            Tax Amount (in words) : INR {challanData.taxAmountInWords} only.
+                                        </TableCell>
+                                    </TableRow>
+                                </TableBody>
+                            </Table>
+
+                            {/* Table 3: Sign-Off & Grand Total */}
+                            <Table
+                                size="small"
+                                sx={{
+                                    mb: 1,
+                                    flexShrink: 0,
+                                    "& td": { py: 0.45, px: 1, fontSize: "0.72rem", border: "1px solid #e2e8f0" },
+                                }}
+                            >
+                                <TableBody>
+                                    <TableRow>
+                                        <TableCell sx={{ fontWeight: 600, width: "13%" }}>Prepared By</TableCell>
+                                        <TableCell sx={{ width: "20%" }}>{challanData.preparedBy}</TableCell>
+                                        <TableCell sx={{ fontWeight: 600, width: "13%" }}>Executed By</TableCell>
+                                        <TableCell sx={{ width: "20%" }}>{challanData.executedBy}</TableCell>
+                                        <TableCell sx={{ fontWeight: 600, width: "13%" }}>Verified By</TableCell>
+                                        <TableCell sx={{ width: "21%" }}>{challanData.verifiedBy}</TableCell>
+                                    </TableRow>
+                                    <TableRow>
+                                        <TableCell sx={{ fontWeight: 600 }}>Other Expenses</TableCell>
+                                        <TableCell>{formatNumber(challanData.otherExpenses)}</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>Round Off</TableCell>
+                                        <TableCell>{formatNumber(challanData.roundOff)}</TableCell>
+                                        <TableCell sx={{ fontWeight: 600 }}>Grand Total</TableCell>
+                                        <TableCell sx={{ fontWeight: 700 }}>
+                                            {formatNumber(challanData.grandTotal)}
+                                        </TableCell>
+                                    </TableRow>
+                                </TableBody>
+                            </Table>
+
+                            {/* Table 4 (Pack Details & Grand Total in Words) */}
+                            {(challanData.isSales || challanData.items.some((i) => i.pack > 0)) && (
+                                <Box sx={{ flexShrink: 0, mb: 0.5 }}>
+                                    <Table
+                                        size="small"
+                                        sx={{
+                                            mb: 0.75,
+                                            "& th, & td": { py: 0.4, px: 1, fontSize: "0.72rem", border: "1px solid #e2e8f0" },
+                                        }}
+                                    >
+                                        <TableHead>
+                                            <TableRow sx={{ bgcolor: "#f8fafc" }}>
+                                                <TableCell sx={{ fontWeight: 700, width: "55%" }}>Pack Details</TableCell>
+                                                <TableCell sx={{ fontWeight: 700, width: "45%" }}>Count</TableCell>
+                                            </TableRow>
+                                        </TableHead>
+                                        <TableBody>
+                                            {challanData.packDetails.map((p, idx) => (
+                                                <TableRow key={idx}>
+                                                    <TableCell sx={{ fontWeight: 700 }}>{p.packLabel}</TableCell>
+                                                    <TableCell>Bags : {formatNumber(p.bags)}</TableCell>
+                                                </TableRow>
+                                            ))}
+                                        </TableBody>
+                                    </Table>
+                                    <Typography sx={{ fontWeight: 700, fontSize: "0.76rem", mb: 0.5 }}>
+                                        {challanData.totalInWords}
+                                    </Typography>
+                                </Box>
+                            )}
+
+                            <Typography align="center" sx={{ fontSize: "0.78rem", color: "#334155", mt: 0.5, flexShrink: 0 }}>
+                                This is a Computer Generated Invoice
+                            </Typography>
                         </Paper>
                     ) : staffData ? (
                         /* TAB 2: STAFF & ASSETS INFO */

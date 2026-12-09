@@ -253,6 +253,61 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         const smtMillOnly = buildTripwiseReportData(datasets, "Smt Mill");
         expect(smtMillOnly.abstractMetrics.totalTrips).toBe(2);
         expect(smtMillOnly.abstractMetrics.totalTonnage).toBe(7825);
+
+        // Delivery Challan maps StaffInfo Cost_Category="Transport" by Do_Id to Transporter
+        const salesRow = result.expandedRows.find((r) => r.type === "Sales")!;
+        const challanWithTransport = buildDeliveryChallanFromTrip(salesRow, {
+            TripDetails: [
+                {
+                    ST_Inv_Id: "24093",
+                    Do_Id: "547744",
+                    Trip_type: "SALES",
+                    Invoice_no: "OT/014043/26-27",
+                    Product_Name: "PERUVATTU WHITEPEAS 30KG",
+                    Qty: 60,
+                    Pack: "30.00",
+                    Rate: 60,
+                    Amt: 3600,
+                },
+            ],
+            StaffInfo: [
+                {
+                    Id: "1862388",
+                    Do_Id: "547744",
+                    Trans_Id: "24093",
+                    Cost_Center_Name: "AVM லாரி",
+                    Cost_Category: "Transport",
+                    Cost_Category_Allias: "Transport",
+                },
+                {
+                    Id: "1862389",
+                    Do_Id: "547744",
+                    Trans_Id: "24093",
+                    Cost_Center_Name: "GLM-10",
+                    Cost_Category: "Load Man",
+                    Cost_Category_Allias: "Load Man",
+                },
+                {
+                    Id: "1862390",
+                    Do_Id: "547745",
+                    Trans_Id: "24093",
+                    Cost_Center_Name: "GLM-10",
+                    Cost_Category: "Load Man",
+                    Cost_Category_Allias: "Load Man",
+                },
+                {
+                    Id: "1862391",
+                    Do_Id: "547746",
+                    Trans_Id: "24093",
+                    Cost_Center_Name: "MLM.PRABHU",
+                    Cost_Category: "Load Man",
+                    Cost_Category_Allias: "Load Man",
+                },
+            ],
+        });
+        expect(challanWithTransport.items[0].transporter).toBe("AVM லாரி");
+        expect(challanWithTransport.loadMan).toBe("GLM-10, MLM.PRABHU");
+        expect(challanWithTransport.packDetails).toEqual([{ packLabel: "30 KG", bags: 2 }]);
     });
 
     it("loads day-wise by default, renders Expanded without extra top filter bar, shows only staff names with HeaderFilter enabled, and hides company header & print button", async () => {
@@ -275,7 +330,7 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         await waitFor(() => {
             expect(getSpy).toHaveBeenCalledWith({ Fromdate: today, Todate: today });
             expect(godownSpy).toHaveBeenCalled();
-            expect(screen.getAllByText("14,930 kg").length).toBeGreaterThanOrEqual(2);
+            expect(screen.getByText("14,930 kg")).toBeInTheDocument();
         });
         // Open Filter Drawer and verify searchable Godown dropdown is rendered
         const drawerToggle = document.querySelector("[data-testid='KeyboardArrowLeftIcon']")?.closest("button");
@@ -286,20 +341,27 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         fireEvent.click(drawerToggle!);
         expect(screen.getByText("10,020 kg")).toBeInTheDocument();
         expect(screen.getByText("4,910 kg")).toBeInTheDocument();
-        expect(screen.getAllByText("2,915 kg").length).toBeGreaterThanOrEqual(2);
+        expect(screen.getByText("2,915 kg")).toBeInTheDocument();
         expect(screen.getAllByText("17,845 kg").length).toBeGreaterThanOrEqual(2);
         expect(screen.queryByText(/110,735/)).not.toBeInTheDocument();
 
-        // Overall Trip Overview, Inventory Trip Overview & Sales Trip Overview are all shown and expanded always
+        // Overall Trip Overview is expanded initially; Inventory & Sales Trip Overview are closed until clicked
         expect(screen.getByText("Overall Trip Overview")).toBeInTheDocument();
         expect(screen.getByText("Inventory Trip Overview")).toBeInTheDocument();
         expect(screen.getByText("Sales Trip Overview")).toBeInTheDocument();
-        expect(screen.getAllByText("Total Distance").length).toBe(3);
-        expect(screen.getAllByText("45 km").length).toBeGreaterThanOrEqual(2);
-        expect(screen.getAllByText("0:30").length).toBeGreaterThanOrEqual(2);
-        expect(screen.getAllByText("17,845 kg").length).toBeGreaterThanOrEqual(2);
+        expect(screen.getAllByText("Total Distance").length).toBe(1);
+        expect(screen.getByText("45 km")).toBeInTheDocument();
+        expect(screen.getByText("0:30")).toBeInTheDocument();
+
+        // Expand Inventory Trip Overview -> shows Inventory details (45 km, 0:30, 14,930 kg)
+        fireEvent.click(screen.getByText("Inventory Trip Overview"));
+        expect(screen.getAllByText("Total Distance").length).toBe(2);
         expect(screen.getAllByText("14,930 kg").length).toBeGreaterThanOrEqual(2);
-        expect(screen.getByText("0 km")).toBeInTheDocument();
+
+        // Expand Sales Trip Overview -> shows Sales details (2,915 kg, 0 km, 0:00)
+        fireEvent.click(screen.getByText("Sales Trip Overview"));
+        expect(screen.getAllByText("Total Distance").length).toBe(3);
+        expect(await screen.findByText("0 km")).toBeInTheDocument();
         expect(screen.getByText("0:00")).toBeInTheDocument();
         expect(screen.getAllByText("2,915 kg").length).toBeGreaterThanOrEqual(2);
 
@@ -479,8 +541,8 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         expect(within(challanSummaryTable as HTMLElement).getByText("Trip No")).toBeInTheDocument();
         expect(within(challanSummaryTable as HTMLElement).getByText("Driver Name")).toBeInTheDocument();
 
-        // Arrival Table 1 has Reason, Party, Address, Item, HSN, From Godown, To Godown, Qty, KGS, Rate, Amount, Transfer To + full popup scroll
-        const challanItemsTable = within(dialog).getByText("Transfer To").closest("table")!;
+        // Arrival Table 1 has Reason, Party, Address, Item, HSN, From Godown, To Godown, Qty, KGS, Rate, Amount + full popup scroll
+        const challanItemsTable = within(dialog).getByText("From Godown").closest("table")!;
         expect(within(challanItemsTable as HTMLElement).getByText("Reason")).toBeInTheDocument();
         expect(within(challanItemsTable as HTMLElement).getByText("Party")).toBeInTheDocument();
         expect(within(challanItemsTable as HTMLElement).getByText("Address")).toBeInTheDocument();

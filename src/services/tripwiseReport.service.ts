@@ -63,6 +63,8 @@ export interface TripDetailApiItem {
 }
 
 export interface TripStaffApiItem {
+    Id?: string | number;
+    Do_Id?: string | number;
     Trans_Id: string | number;
     Cost_Center_Name?: string | null;
     Cost_Category?: string | null;
@@ -823,9 +825,17 @@ export const buildDeliveryChallanFromTrip = (
               })).filter((s) => Boolean(s.staffName))
             : row.staffDetails;
 
-    const loadManList = staffList
+    const loadManList: string[] = [];
+    const seenLoadMan = new Set<string>();
+    staffList
         .filter((s) => /load\s*man/i.test(s.category))
-        .map((s) => s.staffName);
+        .forEach((s) => {
+            const name = toCleanString(s.staffName);
+            const norm = name.toLowerCase();
+            if (!name || seenLoadMan.has(norm)) return;
+            seenLoadMan.add(norm);
+            loadManList.push(name);
+        });
 
     const driverFromStaff = staffList.find((s) => /driver|delivery/i.test(s.category))?.staffName;
     const deliveryPerson =
@@ -833,6 +843,18 @@ export const buildDeliveryChallanFromTrip = (
         toCleanString(first.Driver_Name) ||
         driverFromStaff ||
         row.driverName;
+
+    const transportByDoId = new Map<string, string[]>();
+    (challanDataset?.StaffInfo || []).forEach((s) => {
+        const cat = toCleanString(s.Cost_Category || s.Cost_Category_Allias);
+        if (!/^transport$/i.test(cat)) return;
+        const doId = toCleanString(s.Do_Id ?? s.DO_Id ?? s.DoId);
+        const name = toCleanString(s.Cost_Center_Name);
+        if (!doId || !name) return;
+        const list = transportByDoId.get(doId) || [];
+        if (!list.includes(name)) list.push(name);
+        transportByDoId.set(doId, list);
+    });
 
     const items: DeliveryChallanItem[] = sourceItems.map((it, idx) => {
         const qty = toSafeNumber(it.Qty);
@@ -875,6 +897,9 @@ export const buildDeliveryChallanFromTrip = (
                 "",
             address: toCleanString(it.Address) || toCleanString(it.Party_Address) || "",
             transporter:
+                (toCleanString(it.Do_Id ?? it.DO_Id ?? it.DoId)
+                    ? (transportByDoId.get(toCleanString(it.Do_Id ?? it.DO_Id ?? it.DoId)) || []).join(", ")
+                    : "") ||
                 toCleanString(it.Transporter) ||
                 toCleanString(it.Transporter_Name) ||
                 "",

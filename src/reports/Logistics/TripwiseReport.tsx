@@ -23,6 +23,7 @@ import {
     Menu,
     Switch,
     Tooltip,
+    Collapse,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
@@ -32,6 +33,7 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import { DndContext, closestCenter } from "@dnd-kit/core";
 import {
     SortableContext,
@@ -356,6 +358,9 @@ const TripwiseReport: React.FC = () => {
     const [rowsPerPage, setRowsPerPage] = useState<number>(100);
 
     // Abstract Overview Accordion States
+    const [overallOverviewExpanded, setOverallOverviewExpanded] = useState<boolean>(true);
+    const [inventoryOverviewExpanded, setInventoryOverviewExpanded] = useState<boolean>(false);
+    const [salesOverviewExpanded, setSalesOverviewExpanded] = useState<boolean>(false);
 
     // Filter Drawer States (Day-wise default: today -> today)
     const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
@@ -903,14 +908,20 @@ const TripwiseReport: React.FC = () => {
                                 {
                                     title: "Overall Trip Overview",
                                     metrics: abstractMetrics.overallOverview,
+                                    expanded: overallOverviewExpanded,
+                                    onToggle: () => setOverallOverviewExpanded((p) => !p),
                                 },
                                 {
                                     title: "Inventory Trip Overview",
                                     metrics: abstractMetrics.inventoryOverview,
+                                    expanded: inventoryOverviewExpanded,
+                                    onToggle: () => setInventoryOverviewExpanded((p) => !p),
                                 },
                                 {
                                     title: "Sales Trip Overview",
                                     metrics: abstractMetrics.salesOverview,
+                                    expanded: salesOverviewExpanded,
+                                    onToggle: () => setSalesOverviewExpanded((p) => !p),
                                 },
                             ].map((section, secIdx) => (
                                 <Box
@@ -920,6 +931,16 @@ const TripwiseReport: React.FC = () => {
                                     }}
                                 >
                                     <Box
+                                        role="button"
+                                        tabIndex={0}
+                                        aria-expanded={section.expanded}
+                                        onClick={section.onToggle}
+                                        onKeyDown={(e) => {
+                                            if (e.key === "Enter" || e.key === " ") {
+                                                e.preventDefault();
+                                                section.onToggle();
+                                            }
+                                        }}
                                         sx={{
                                             bgcolor: "#f1f5f9",
                                             px: 1.5,
@@ -927,11 +948,17 @@ const TripwiseReport: React.FC = () => {
                                             display: "flex",
                                             alignItems: "center",
                                             justifyContent: "space-between",
+                                            cursor: "pointer",
                                             userSelect: "none",
+                                            "&:hover": { bgcolor: "#e2e8f0" },
                                         }}
                                     >
                                         <Box sx={{ display: "flex", alignItems: "center", gap: 0.8 }}>
-                                            <ExpandMoreIcon sx={{ fontSize: 18, color: themeNavy }} />
+                                            {section.expanded ? (
+                                                <ExpandMoreIcon sx={{ fontSize: 18, color: themeNavy }} />
+                                            ) : (
+                                                <ChevronRightIcon sx={{ fontSize: 18, color: themeNavy }} />
+                                            )}
                                             <Typography sx={{ fontWeight: 700, fontSize: "0.84rem", color: "#0f172a" }}>
                                                 {section.title}
                                             </Typography>
@@ -942,51 +969,53 @@ const TripwiseReport: React.FC = () => {
                                         </Typography>
                                     </Box>
 
-                                    <Table size="small">
-                                        <TableBody>
-                                            <TableRow>
-                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trips</TableCell>
-                                                <TableCell align="right" sx={{ fontWeight: 700 }}>
-                                                    {section.metrics.totalTrips.toLocaleString("en-IN")}
-                                                </TableCell>
-                                            </TableRow>
-                                            <TableRow>
-                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trip Tonnage</TableCell>
-                                                <TableCell align="right" sx={{ fontWeight: 700 }}>
-                                                    {formatNumber(section.metrics.totalTonnage)} kg
-                                                </TableCell>
-                                            </TableRow>
-                                            <TableRow>
-                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Distance</TableCell>
-                                                <TableCell align="right">
-                                                    {section.metrics.totalDistanceKm > 0
-                                                        ? `${formatNumber(section.metrics.totalDistanceKm)} km`
-                                                        : "0 km"}
-                                                </TableCell>
-                                            </TableRow>
-                                            <TableRow>
-                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Staff Involved</TableCell>
-                                                <TableCell align="right" sx={{ fontWeight: 600 }}>
-                                                    {section.metrics.totalStaffInvolved.toLocaleString("en-IN")}
-                                                    {section.metrics.totalStaffAssignments > 0
-                                                        ? ` (${section.metrics.totalStaffAssignments.toLocaleString("en-IN")} entries)`
-                                                        : ""}
-                                                </TableCell>
-                                            </TableRow>
-                                            <TableRow>
-                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Durations (Sum)</TableCell>
-                                                <TableCell align="right">{section.metrics.totalDuration}</TableCell>
-                                            </TableRow>
-                                            <TableRow>
-                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trip Cost</TableCell>
-                                                <TableCell align="right">{section.metrics.totalTripCost}</TableCell>
-                                            </TableRow>
-                                            <TableRow>
-                                                <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Average Cost per Tonnage</TableCell>
-                                                <TableCell align="right">{section.metrics.averageCostPerTonnage}</TableCell>
-                                            </TableRow>
-                                        </TableBody>
-                                    </Table>
+                                    <Collapse in={section.expanded} unmountOnExit>
+                                        <Table size="small">
+                                            <TableBody>
+                                                <TableRow>
+                                                    <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trips</TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                        {section.metrics.totalTrips.toLocaleString("en-IN")}
+                                                    </TableCell>
+                                                </TableRow>
+                                                <TableRow>
+                                                    <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trip Tonnage</TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 700 }}>
+                                                        {formatNumber(section.metrics.totalTonnage)} kg
+                                                    </TableCell>
+                                                </TableRow>
+                                                <TableRow>
+                                                    <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Distance</TableCell>
+                                                    <TableCell align="right">
+                                                        {section.metrics.totalDistanceKm > 0
+                                                            ? `${formatNumber(section.metrics.totalDistanceKm)} km`
+                                                            : "0 km"}
+                                                    </TableCell>
+                                                </TableRow>
+                                                <TableRow>
+                                                    <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Staff Involved</TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 600 }}>
+                                                        {section.metrics.totalStaffInvolved.toLocaleString("en-IN")}
+                                                        {section.metrics.totalStaffAssignments > 0
+                                                            ? ` (${section.metrics.totalStaffAssignments.toLocaleString("en-IN")} entries)`
+                                                            : ""}
+                                                    </TableCell>
+                                                </TableRow>
+                                                <TableRow>
+                                                    <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Durations (Sum)</TableCell>
+                                                    <TableCell align="right">{section.metrics.totalDuration}</TableCell>
+                                                </TableRow>
+                                                <TableRow>
+                                                    <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Total Trip Cost</TableCell>
+                                                    <TableCell align="right">{section.metrics.totalTripCost}</TableCell>
+                                                </TableRow>
+                                                <TableRow>
+                                                    <TableCell sx={{ pl: 4, fontSize: "0.82rem" }}>Average Cost per Tonnage</TableCell>
+                                                    <TableCell align="right">{section.metrics.averageCostPerTonnage}</TableCell>
+                                                </TableRow>
+                                            </TableBody>
+                                        </Table>
+                                    </Collapse>
                                 </Box>
                             ))}
                         </Paper>
@@ -1560,7 +1589,6 @@ const TripwiseReport: React.FC = () => {
                                                     <TableCell align="right">KGS</TableCell>
                                                     <TableCell align="right">Rate</TableCell>
                                                     <TableCell align="right">Amount</TableCell>
-                                                    <TableCell>Transfer To</TableCell>
                                                 </TableRow>
                                             </TableHead>
                                             <TableBody>
@@ -1578,7 +1606,6 @@ const TripwiseReport: React.FC = () => {
                                                         <TableCell align="right">{formatNumber(it.kgs)}</TableCell>
                                                         <TableCell align="right">{formatNumber(it.rate)}</TableCell>
                                                         <TableCell align="right">{formatNumber(it.amount)}</TableCell>
-                                                        <TableCell>{it.transferTo}</TableCell>
                                                     </TableRow>
                                                 ))}
                                                 <TableRow sx={{ bgcolor: "#f8fafc" }}>
@@ -1595,7 +1622,6 @@ const TripwiseReport: React.FC = () => {
                                                     <TableCell align="right" sx={{ fontWeight: 700 }}>
                                                         {formatNumber(challanData.taxableValue)}
                                                     </TableCell>
-                                                    <TableCell />
                                                 </TableRow>
                                             </TableBody>
                                         </>

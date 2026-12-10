@@ -63,6 +63,7 @@ import StockDifferenceReport from "../reports/Stock/StockDifferenceReport";
 import TripwiseReport from "../reports/Logistics/TripwiseReport";
 import InwardActivity from "../reports/Purchase/InwardActivity";
 import ConversionReport from "../reports/Stock/ConversionReport";
+import TurnoverRatioReport from "../reports/Stock/turnoverRatioReport";
 import AccountingGroupAccordion from "../Components/AccountingGroupAccordion";
 
 interface AppRoutingProps {
@@ -104,6 +105,7 @@ const URLSyncHandler: React.FC<{ setActiveCategory: (cat: string) => void }> = (
       "/pendingPurchaseOrder": "Pending Purchase Order",
       "/salesExpenseDiff": "Sales Expense Diff",
       "/conversionReport": "Conversion Report",
+      "/turnoverRatioReport": "Turnover Ratio Report",
       "/": "Login",
     };
 
@@ -858,6 +860,17 @@ const AppRouting: React.FC<AppRoutingProps> = ({
             <RequireAuth>
               <AppLayout fullWidth>
                 <ConversionReport />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/turnoverRatio"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <TurnoverRatioReport />
               </AppLayout>
             </RequireAuth>
           }

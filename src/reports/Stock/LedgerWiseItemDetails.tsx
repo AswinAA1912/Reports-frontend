@@ -83,6 +83,43 @@ const DEFAULT_COLUMNS = [
     "Total_Qty"
 ];
 
+const AVG_KEYS = [
+    "M1_Avg_Qty",
+    "M2_AVG_Qty",
+    "M3_AVG_Qty",
+    "M6_AVG_Qty",
+    "M9_AVG_Qty",
+    "One_Year_AVG_Qty",
+];
+
+const dedupeLedgerItemRows = (apiRows: any[]): any[] => {
+    const map = new Map<string, any>();
+
+    apiRows.forEach((row, idx) => {
+        const itemNameKey = String(row.Item_Name ?? row.Product_Name ?? "").trim().toUpperCase();
+        const fallbackIdKey = String(row.Item_Id ?? row.Product_Id ?? idx).trim().toUpperCase();
+        const key = itemNameKey || fallbackIdKey;
+
+        const existing = map.get(key);
+        if (!existing) {
+            map.set(key, { ...row });
+            return;
+        }
+
+        // Sum Total_Qty across duplicate rows for the same item, while preserving unique period averages
+        existing.Total_Qty = Number(existing.Total_Qty || 0) + Number(row.Total_Qty || 0);
+        AVG_KEYS.forEach((avgKey) => {
+            const curVal = Number(existing[avgKey] || 0);
+            const nextVal = Number(row[avgKey] || 0);
+            if (curVal === 0 && nextVal !== 0) {
+                existing[avgKey] = row[avgKey];
+            }
+        });
+    });
+
+    return Array.from(map.values());
+};
+
 const LedgerItemWiseDetails: React.FC = () => {
     const [searchParams] = useSearchParams();
     const Ledger_Id = Number(searchParams.get("ledgerId"));
@@ -188,7 +225,8 @@ const LedgerItemWiseDetails: React.FC = () => {
                 Todate: filters.Date.to
             })
             .then(res => {
-                const apiRows = res.data.data || [];
+                const rawApiRows = res.data.data || [];
+                const apiRows = dedupeLedgerItemRows(rawApiRows);
 
                 setRows(apiRows);
 

@@ -217,11 +217,11 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         expect(result.abstractMetrics.totalDuration).toBe("0:30");
 
         const trip23750 = result.expandedRows.find((r) => r.transId === "23750")!;
-        expect(trip23750.driverName).toBe("RAJA");
+        expect(trip23750.driverName).toBe("MLM.RAJA");
         expect(trip23750.tripNo).toBe("2");
         expect(trip23750.staffInvolved).toBe(2);
-        expect(trip23750.staffNames).toEqual(["M.KRISHANAN", "MLM.RAJA"]);
-        expect(trip23750.staffNamesDisplay).toBe("M.KRISHANAN, MLM.RAJA");
+        expect(trip23750.staffNames).toEqual(["M.KRISHANAN"]);
+        expect(trip23750.staffNamesDisplay).toBe("M.KRISHANAN");
         expect(trip23750.staffSummary).toBe("Supervisor: M.KRISHANAN, Load Man: MLM.RAJA");
 
         const trip23749 = result.expandedRows.find((r) => r.transId === "23749")!;
@@ -462,9 +462,11 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         expect(screen.queryByPlaceholderText(/Search Inv No/i)).not.toBeInTheDocument();
         expect(screen.queryByText("All (3)")).not.toBeInTheDocument();
 
-        // Staff Details in Expanded view should show only names (no category prefix like Taken:/Checked:/Load Man:)
+        // Staff Details in Expanded view should show only non-LoadMan names (LoadMan is shown as Driver Name)
         expect(screen.getByText("PALANICHAMY")).toBeInTheDocument();
-        expect(screen.getByText("M.KRISHANAN, MLM.RAJA")).toBeInTheDocument();
+        expect(screen.getByText("M.KRISHANAN")).toBeInTheDocument();
+        expect(screen.getByText("MLM.RAJA")).toBeInTheDocument();
+        expect(screen.queryByText("M.KRISHANAN, MLM.RAJA")).not.toBeInTheDocument();
         expect(screen.queryByText("Checked: PALANICHAMY")).not.toBeInTheDocument();
         expect(screen.queryByText("Supervisor: M.KRISHANAN")).not.toBeInTheDocument();
 

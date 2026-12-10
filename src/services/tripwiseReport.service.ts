@@ -521,10 +521,18 @@ export const buildTripwiseReportData = (
 
         const driverFromCategory = mappedStaff.find((s) => /driver/i.test(s.category))?.staffName;
         const driverFromVehicle = extractDriverFromVehicleNo(toCleanString(first.Vehicle_No));
-        const loadManNames = mappedStaff
-            .filter((s) => /load\s*man/i.test(s.category))
-            .map((s) => s.staffName);
-        const driverName = driverFromCategory || driverFromVehicle || loadManNames[0] || "-";
+        const loadManNames = Array.from(
+            new Set(
+                mappedStaff
+                    .filter((s) => /load\s*man/i.test(s.category))
+                    .map((s) => s.staffName)
+                    .filter(Boolean)
+            )
+        );
+        const driverName =
+            loadManNames.length > 0
+                ? loadManNames.join(", ")
+                : driverFromCategory || driverFromVehicle || "-";
 
         const durationInfo = computeDuration(first.StartTime, first.EndTime);
         totalDurationMinutes += durationInfo.minutes;
@@ -553,10 +561,13 @@ export const buildTripwiseReportData = (
         const voucherType = toCleanString(first.Stock_Journal_Voucher_type);
         const vehicleNo = toCleanString(first.Vehicle_No) || "-";
 
+        const loadManSet = new Set(loadManNames.map((n) => n.toLowerCase()));
         const uniqueRowStaffNames: string[] = [];
         const seenRowStaff = new Set<string>();
         mappedStaff.forEach((s) => {
+            if (/load\s*man/i.test(s.category)) return;
             const norm = s.staffName.toLowerCase();
+            if (loadManSet.has(norm) || norm === driverName.toLowerCase()) return;
             if (!seenRowStaff.has(norm)) {
                 seenRowStaff.add(norm);
                 uniqueRowStaffNames.push(s.staffName);

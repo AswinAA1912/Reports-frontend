@@ -120,6 +120,8 @@ const LedgerItemWiseDetails: React.FC = () => {
             columnFilters: {}
         };
     });
+    const [tempFromDate, setTempFromDate] = useState<string>(filters.Date.from);
+    const [tempToDate, setTempToDate] = useState<string>(filters.Date.to);
     const [settingsAnchor, setSettingsAnchor] =
         useState<null | HTMLElement>(null);
     const [filterAnchor, setFilterAnchor] =
@@ -683,6 +685,8 @@ const LedgerItemWiseDetails: React.FC = () => {
                             },
                             columnFilters: {},
                         });
+                        setTempFromDate(Fromdate || todayDate);
+                        setTempToDate(Todate || todayDate);
 
                         // Reset grouping
                         setGroupBy([]);
@@ -759,25 +763,32 @@ const LedgerItemWiseDetails: React.FC = () => {
 
             <ReportFilterDrawer
                 open={drawerOpen}
-                onToggle={() => setDrawerOpen(p => !p)}
+                onToggle={() =>
+                    setDrawerOpen((p) => {
+                        if (!p) {
+                            setTempFromDate(filters.Date.from);
+                            setTempToDate(filters.Date.to);
+                        }
+                        return !p;
+                    })
+                }
                 onClose={() => setDrawerOpen(false)}
-                fromDate={filters.Date.from}
-                toDate={filters.Date.to}
-                onFromDateChange={v =>
-                    setFilters(p => ({
-                        ...p,
-                        Date: { ...p.Date, from: v }
-                    }))
-                }
-                onToDateChange={v =>
-                    setFilters(p => ({
-                        ...p,
-                        Date: { ...p.Date, to: v }
-                    }))
-                }
+                fromDate={tempFromDate}
+                toDate={tempToDate}
+                onFromDateChange={setTempFromDate}
+                onToDateChange={setTempToDate}
                 stockFilter={stockFilter}
                 onStockFilterChange={setStockFilter}
-                onApply={() => setDrawerOpen(false)}
+                onApply={() => {
+                    setFilters((p) => ({
+                        ...p,
+                        Date: {
+                            from: tempFromDate,
+                            to: tempToDate,
+                        },
+                    }));
+                    setDrawerOpen(false);
+                }}
             />
 
             <AppLayout fullWidth>

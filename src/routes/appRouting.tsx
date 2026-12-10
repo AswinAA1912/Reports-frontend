@@ -63,6 +63,7 @@ import StockDifferenceReport from "../reports/Stock/StockDifferenceReport";
 import TripwiseReport from "../reports/Logistics/TripwiseReport";
 import InwardActivity from "../reports/Purchase/InwardActivity";
 import ConversionReport from "../reports/Stock/ConversionReport";
+import AccountingGroupAccordion from "../Components/AccountingGroupAccordion";
 
 interface AppRoutingProps {
   setActiveCategory: (category: string) => void;
@@ -917,6 +918,15 @@ const AppRouting: React.FC<AppRoutingProps> = ({
           element={
             <RequireAuth>
               <BatchExportScreen />
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/Accounting"
+          element={
+            <RequireAuth>
+              <AccountingGroupAccordion />
             </RequireAuth>
           }
         />

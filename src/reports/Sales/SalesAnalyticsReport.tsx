@@ -85,6 +85,8 @@ const NUMERIC_KEYS = [
     "Tot_Amo",
 ];
 
+const AVG_COLUMN_KEYS = ["Y1", "M6", "M2", "LM", "M3", "M9"];
+
 const KNOWN_TEXT_KEYS = [
     "ledger_name",
     "item_name",
@@ -272,6 +274,8 @@ const SalesReport: React.FC = () => {
     /* ===== FILTERS ===== */
     const [fromDate, setFromDate] = useState(today);
     const [toDate, setToDate] = useState(today);
+    const [avgDivisor, setAvgDivisor] = useState<number>(1);
+    const [tempAvgDivisor, setTempAvgDivisor] = useState<string>("");
     const [filters, setFilters] = useState<FiltersMap>({
         Date: { from: today, to: today },
         columnFilters: {},
@@ -594,8 +598,28 @@ const SalesReport: React.FC = () => {
 
     /* ================= FILTERING ================= */
 
+    const adjustedRows = useMemo(() => {
+        if (!Number.isFinite(avgDivisor) || avgDivisor <= 0 || avgDivisor === 1) {
+            return rawRows;
+        }
+        return rawRows.map((row) => {
+            const nextRow = { ...row };
+            AVG_COLUMN_KEYS.forEach((key) => {
+                const rawVal = row[key];
+                if (rawVal === null || rawVal === undefined || String(rawVal).trim() === "") {
+                    return;
+                }
+                const num = Number(rawVal);
+                if (Number.isFinite(num)) {
+                    nextRow[key] = Number((num / avgDivisor).toFixed(2));
+                }
+            });
+            return nextRow;
+        });
+    }, [rawRows, avgDivisor]);
+
     const filteredRows = useMemo(() => {
-        return rawRows.filter(row => {
+        return adjustedRows.filter(row => {
 
             // ✅ COLUMN FILTERS
             for (const [key, values] of Object.entries(filters.columnFilters)) {
@@ -627,7 +651,7 @@ const SalesReport: React.FC = () => {
 
             return true;
         });
-    }, [rawRows, filters, stockFilter]);
+    }, [adjustedRows, filters, stockFilter]);
 
     const {
         sortConfig: numSortConfig,
@@ -863,7 +887,7 @@ const SalesReport: React.FC = () => {
         if (!activeHeader) return [];
 
         // Apply ALL filters EXCEPT current column to determine available options
-        const rowsForOptions = rawRows.filter(row => {
+        const rowsForOptions = adjustedRows.filter(row => {
             for (const [key, values] of Object.entries(filters.columnFilters)) {
                 if (key === activeHeader) continue; // skip current column
                 if (values === undefined) continue;
@@ -904,7 +928,7 @@ const SalesReport: React.FC = () => {
                     .map(v => String(v).trim())
             )
         ).sort((a, b) => a.localeCompare(b));
-    }, [activeHeader, rawRows, filters.columnFilters, stockFilter]);
+    }, [activeHeader, adjustedRows, filters.columnFilters, stockFilter]);
 
     const groupableColumns = useMemo(() => {
         return enabledColumns.map(c => ({
@@ -1361,7 +1385,14 @@ const SalesReport: React.FC = () => {
             />
             < ReportFilterDrawer
                 open={drawerOpen}
-                onToggle={() => setDrawerOpen(p => !p)}
+                onToggle={() =>
+                    setDrawerOpen(p => {
+                        if (!p) {
+                            setTempAvgDivisor(avgDivisor !== 1 ? String(avgDivisor) : "");
+                        }
+                        return !p;
+                    })
+                }
                 onClose={() => setDrawerOpen(false)}
                 fromDate={fromDate}
                 toDate={toDate}
@@ -1370,13 +1401,30 @@ const SalesReport: React.FC = () => {
                 stockFilter={stockFilter}
                 onStockFilterChange={setStockFilter}
                 onApply={() => {
+                    const parsedDivisor = Number(tempAvgDivisor);
+                    setAvgDivisor(
+                        Number.isFinite(parsedDivisor) && parsedDivisor > 0 ? parsedDivisor : 1
+                    );
                     setFilters(p => ({
                         ...p,
                         Date: { from: fromDate, to: toDate }
                     }));
                     setDrawerOpen(false);
                 }}
-            />
+            >
+                <TextField
+                    label="Avg /"
+                    placeholder="Enter divisor (e.g. 30)"
+                    type="number"
+                    size="small"
+                    fullWidth
+                    value={tempAvgDivisor}
+                    onChange={(e) => setTempAvgDivisor(e.target.value)}
+                    inputProps={{ min: 0, step: "any" }}
+                    InputLabelProps={{ shrink: true }}
+                    sx={{ mt: 1, mb: 2 }}
+                />
+            </ReportFilterDrawer>
 
             < AppLayout fullWidth >
                 <Box sx={{ overflow: "auto", mt: 1 }}>

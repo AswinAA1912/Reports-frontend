@@ -39,6 +39,7 @@ export interface TripDetailApiItem {
     FROM_Godown?: string;
     To_Godown?: string;
     Pack?: number | string;
+    No_of_Stops?: number | string | null;
     GST?: number | string;
     CGST_P?: number | string;
     CGST?: number | string;
@@ -140,7 +141,7 @@ export interface TripSheetExpandedRow {
     staffNames: string[];
     staffNamesDisplay: string;
     staffSummary: string;
-    noOfStops: number;
+    noOfStops: number | string;
     vehicleNo: string;
     totalKgs: number;
     totalActKgs: number;
@@ -258,7 +259,7 @@ export interface StaffAndAssetData {
         stInvId: string;
         godownTrfOrSales: string;
         voucherType: string;
-        noOfStops: number;
+        noOfStops: number | string;
         totalQty: number;
         totalAmount: number;
         narration: string;
@@ -587,6 +588,29 @@ export const buildTripwiseReportData = (
             return vals.length > 0 ? vals.join(", ") : "-";
         };
 
+        const rawNoOfStops = items.find(
+            (it) =>
+                it.No_of_Stops !== null &&
+                it.No_of_Stops !== undefined &&
+                toCleanString(it.No_of_Stops) !== ""
+        )?.No_of_Stops;
+        const noOfStops: number | string =
+            rawNoOfStops !== null &&
+            rawNoOfStops !== undefined &&
+            toCleanString(rawNoOfStops) !== ""
+                ? Number.isFinite(Number(rawNoOfStops))
+                    ? Number(rawNoOfStops)
+                    : toCleanString(rawNoOfStops)
+                : "-";
+
+        const createdByVals = Array.from(
+            new Set(
+                items
+                    .map((it) => toCleanString(it.Created_By ?? it.Created_by))
+                    .filter(Boolean)
+            )
+        );
+
         return {
             ...first,
             ...staffCategoryFields,
@@ -606,7 +630,7 @@ export const buildTripwiseReportData = (
             staffNames: uniqueRowStaffNames,
             staffNamesDisplay: uniqueRowStaffNames.length > 0 ? uniqueRowStaffNames.join(", ") : "-",
             staffSummary: mappedStaff.map((s) => s.label).join(", "),
-            noOfStops: items.length,
+            noOfStops,
             vehicleNo,
             totalKgs: tripQty,
             totalActKgs: tripActQty,
@@ -631,7 +655,7 @@ export const buildTripwiseReportData = (
                     ? joinUniqueField("To_Godown")
                     : joinUniqueField("TO_Godown"),
             narration: toCleanString(first.Narration) || "-",
-            createdBy: toCleanString(first.Created_By) || "-",
+            createdBy: createdByVals.length > 0 ? createdByVals.join(", ") : "-",
             Product_Name: joinUniqueField("Product_Name"),
             Product_Id: joinUniqueField("Product_Id"),
             HSN_Code: joinUniqueField("HSN_Code"),
@@ -1005,7 +1029,14 @@ export const buildDeliveryChallanFromTrip = (
         grandTotal,
         totalInWords: `${numberToIndianWords(grandTotal)} Only.`,
         taxAmountInWords: numberToIndianWords(totalTax),
-        preparedBy: toCleanString(first.Created_By) || (row.createdBy === "-" ? "" : row.createdBy),
+        preparedBy:
+            Array.from(
+                new Set(
+                    sourceItems
+                        .map((it) => toCleanString(it.Created_By ?? it.Created_by))
+                        .filter(Boolean)
+                )
+            ).join(", ") || (row.createdBy === "-" ? "" : row.createdBy),
         executedBy: toCleanString(first.Executed_By) || "",
         verifiedBy: toCleanString(first.Verified_By) || "",
         staffSummary: row.staffSummary || "-",

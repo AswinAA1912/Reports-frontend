@@ -308,6 +308,53 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         expect(challanWithTransport.items[0].transporter).toBe("AVM லாரி");
         expect(challanWithTransport.loadMan).toBe("GLM-10, MLM.PRABHU");
         expect(challanWithTransport.packDetails).toEqual([{ packLabel: "30 KG", bags: 2 }]);
+
+        // No_of_Stops and Created_By mapping (including null No_of_Stops -> "-" and Created_By across items)
+        const stopsAndCreatedByCheck = buildTripwiseReportData({
+            TripDetails: [
+                {
+                    ST_Inv_Id: "24009",
+                    Trip_No: "2",
+                    Trip_type: "SALES",
+                    BillType: "SALES",
+                    No_of_Stops: null,
+                    Qty: 60,
+                    Amt: 9061.2,
+                    Created_By: "BALASUBRAMANIAN",
+                },
+            ],
+            StaffInfo: [],
+        });
+        expect(stopsAndCreatedByCheck.expandedRows[0].noOfStops).toBe("-");
+        expect(stopsAndCreatedByCheck.expandedRows[0].createdBy).toBe("BALASUBRAMANIAN");
+
+        const explicitStopsCheck = buildTripwiseReportData({
+            TripDetails: [
+                {
+                    ST_Inv_Id: "24010",
+                    Trip_No: "3",
+                    Trip_type: "SALES",
+                    BillType: "SALES",
+                    No_of_Stops: 5,
+                    Qty: 60,
+                    Amt: 9061.2,
+                    Created_By: "",
+                },
+                {
+                    ST_Inv_Id: "24010",
+                    Trip_No: "3",
+                    Trip_type: "SALES",
+                    BillType: "SALES",
+                    No_of_Stops: 5,
+                    Qty: 30,
+                    Amt: 4500,
+                    Created_By: "BALASUBRAMANIAN",
+                },
+            ],
+            StaffInfo: [],
+        });
+        expect(explicitStopsCheck.expandedRows[0].noOfStops).toBe(5);
+        expect(explicitStopsCheck.expandedRows[0].createdBy).toBe("BALASUBRAMANIAN");
     });
 
     it("loads day-wise by default, renders Expanded without extra top filter bar, shows only staff names with HeaderFilter enabled, and hides company header & print button", async () => {
@@ -563,7 +610,6 @@ describe("TripwiseReport Service & Screen (Real API Datasets, Zero Mock Data)", 
         expect(within(dialog).getByText("Pack Details")).toBeInTheDocument();
         expect(within(dialog).getByText("30 KG")).toBeInTheDocument();
         expect(within(dialog).getByText("Bags : 334")).toBeInTheDocument();
-        expect(within(dialog).getByText("This is a Computer Generated Invoice")).toBeInTheDocument();
 
         expect(within(dialog).queryByText("S.M TRADERS")).not.toBeInTheDocument();
         expect(within(dialog).queryByText(/GSTIN:/)).not.toBeInTheDocument();

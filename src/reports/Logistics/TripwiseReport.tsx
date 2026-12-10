@@ -188,6 +188,7 @@ const SKIPPED_DYNAMIC_TRIP_KEYS = new Set([
     "FROM_Godown",
     "To_Godown",
     "TO_Godown",
+    "No_of_Stops",
     "Narration",
     "Created_By",
     "Qty",
@@ -1749,9 +1750,6 @@ const TripwiseReport: React.FC = () => {
                                 </Box>
                             )}
 
-                            <Typography align="center" sx={{ fontSize: "0.78rem", color: "#334155", mt: 0.5, flexShrink: 0 }}>
-                                This is a Computer Generated Invoice
-                            </Typography>
                         </Paper>
                     ) : staffData ? (
                         /* TAB 2: STAFF & ASSETS INFO */

@@ -18,6 +18,8 @@ import {
     FormLabel,
     Typography,
 } from "@mui/material";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 
 import dayjs from "dayjs";
 import jsPDF from "jspdf";
@@ -26,7 +28,7 @@ import * as XLSX from "xlsx-js-style";
 import { toast } from "react-toastify";
 
 import AppLayout from "../../Layout/appLayout";
-import PageHeader, { ToggleMode } from "../../Layout/PageHeader";
+import PageHeader from "../../Layout/PageHeader";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import CommonPagination from "../../Components/CommonPagination";
 import { SortableHeaderLabel } from "../../Components/SortableHeaderLabel";
@@ -34,6 +36,7 @@ import { NumericalFilterMenu } from "../../Components/NumericalFilterMenu";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import { useNumericalFilter } from "../../hooks/useNumericalFilter";
 import { RecievablePayableReportService, RecievablePayableItem } from "../../services/recievablePayableReport.service";
+import { AccountingOutstandingService, AccountingGroupItem } from "../../services/accountingOutstanding.service";
 
 /* ================= HELPERS ================= */
 
@@ -50,15 +53,19 @@ const PendingInvoiceReport: React.FC = () => {
 
     const [rows, setRows] = useState<RecievablePayableItem[]>([]);
     const [loading, setLoading] = useState(false);
-    const [toggleMode, setToggleMode] = useState<ToggleMode>("Abstract"); // Abstract = Receivable, Expanded = Payable
 
     const [page, setPage] = useState(1);
     const [rowsPerPage, setRowsPerPage] = useState(100);
     const [drawerOpen, setDrawerOpen] = useState(false);
 
     const [toDate, setToDate] = useState(today);
-    const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
-    const [tempGroups, setTempGroups] = useState<string[]>([]);
+    const [accountingGroups, setAccountingGroups] = useState<AccountingGroupItem[]>([]);
+    const [selectedGroup, setSelectedGroup] = useState<AccountingGroupItem | null>(null);
+    const [tempGroup, setTempGroup] = useState<AccountingGroupItem | null>(null);
+    const [selectedGroupNames, setSelectedGroupNames] = useState<string[]>([]);
+    const [tempGroupNames, setTempGroupNames] = useState<string[]>([]);
+    const [drawerRows, setDrawerRows] = useState<RecievablePayableItem[] | null>(null);
+    const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
     const [groupMode, setGroupMode] = useState<"withGroup" | "withoutGroup">("withGroup");
     const [tempGroupMode, setTempGroupMode] = useState<"withGroup" | "withoutGroup">("withGroup");
     
@@ -69,27 +76,39 @@ const PendingInvoiceReport: React.FC = () => {
         Date: {
             to: today,
         },
-        Group: [] as string[],
+        AccGroupId: "" as string,
+        GroupNames: [] as string[],
         GroupMode: "withGroup" as "withGroup" | "withoutGroup",
     });
 
     /* ================= DATA LOADING ================= */
 
     useEffect(() => {
+        AccountingOutstandingService.getAccountingGroups()
+            .then((res) => {
+                const list = Array.isArray(res.data?.data) ? res.data.data : [];
+                setAccountingGroups(list);
+            })
+            .catch((err) => {
+                console.error("Failed to fetch accounting groups:", err);
+                setAccountingGroups([]);
+            });
+    }, []);
+
+    useEffect(() => {
         loadReport();
-    }, [filters.Date.to, toggleMode]);
+    }, [filters.Date.to, filters.AccGroupId]);
 
     const loadReport = async () => {
         try {
             setLoading(true);
-            const apiCall =
-                toggleMode === "Abstract"
-                    ? RecievablePayableReportService.getReceivables
-                    : RecievablePayableReportService.getPayables;
-
-            const res = await apiCall({ Todate: filters.Date.to });
+            const res = await RecievablePayableReportService.getRecievablePayable({
+                Todate: filters.Date.to,
+                Acc_Id: filters.AccGroupId || 0,
+            });
             setRows(res.data.data || []);
             setSelectedAccountNames(undefined);
+            setCollapsedGroups({});
             setPage(1);
         } catch (err: any) {
             console.error("Error loading report data:", err);
@@ -100,38 +119,29 @@ const PendingInvoiceReport: React.FC = () => {
         }
     };
 
-    // Reset filters when toggleMode changes
-    useEffect(() => {
-        setSelectedGroups([]);
-        setTempGroups([]);
-        setGroupMode("withGroup");
-        setTempGroupMode("withGroup");
-        setFilters((prev) => ({
-            ...prev,
-            Group: [],
-            GroupMode: "withGroup",
-        }));
-    }, [toggleMode]);
-
     /* ================= FILTERS & SEARCH ================= */
 
-    // Unique group names list
-    const uniqueGroupNames = useMemo(() => {
-        const groups = new Set(rows.map((r: any) => r.Group_Name).filter(Boolean));
-        return Array.from(groups).sort((a: any, b: any) => a.localeCompare(b));
-    }, [rows]);
+    // First 21 Accounting Groups from API
+    const accountingGroupOptions = useMemo(() => accountingGroups.slice(0, 21), [accountingGroups]);
 
-    // Unique account names list (filtered by selected groups)
+    // Unique Group_Name values for the Group Names dropdown (filtered by selected Accounting Group in drawer)
+    const uniqueDatasetGroupNames = useMemo(() => {
+        const source = drawerRows !== null ? drawerRows : rows;
+        const groups = new Set(source.map((r) => r.Group_Name).filter(Boolean) as string[]);
+        return Array.from(groups).sort((a, b) => a.localeCompare(b));
+    }, [drawerRows, rows]);
+
+    // Unique account names list (filtered by selected Group_Name values when With Group is active)
     const uniqueAccountNames = useMemo(() => {
         let source = rows;
-        if (filters.GroupMode === "withGroup" && filters.Group && filters.Group.length > 0) {
-            source = source.filter((r: any) => r.Group_Name && filters.Group.includes(r.Group_Name));
+        if (filters.GroupMode === "withGroup" && filters.GroupNames.length > 0) {
+            source = source.filter((r) => r.Group_Name && filters.GroupNames.includes(r.Group_Name));
         }
         const names = new Set(source.map((r) => r.Account_name).filter(Boolean));
         return Array.from(names).sort((a, b) => a.localeCompare(b));
-    }, [rows, filters.Group, filters.GroupMode]);
+    }, [rows, filters.GroupMode, filters.GroupNames]);
 
-    // Apply group filter and header filter selection on account names
+    // Map debit/credit and apply Group_Name + Account Name header filters
     const filteredBySearch = useMemo(() => {
         let source = rows.map((r: any) => {
             const debit = r.CR_DR === "DR" ? Number(r.Bal_Amount) || 0 : 0;
@@ -143,9 +153,8 @@ const PendingInvoiceReport: React.FC = () => {
             };
         });
 
-        // Filter by selected Groups
-        if (filters.GroupMode === "withGroup" && filters.Group && filters.Group.length > 0) {
-            source = source.filter((r: any) => r.Group_Name && filters.Group.includes(r.Group_Name));
+        if (filters.GroupMode === "withGroup" && filters.GroupNames.length > 0) {
+            source = source.filter((r: any) => r.Group_Name && filters.GroupNames.includes(r.Group_Name));
         }
 
         if (selectedAccountNames !== undefined) {
@@ -155,7 +164,7 @@ const PendingInvoiceReport: React.FC = () => {
             );
         }
         return source;
-    }, [rows, selectedAccountNames, filters.Group, filters.GroupMode]);
+    }, [rows, selectedAccountNames, filters.GroupMode, filters.GroupNames]);
 
     const {
         sortConfig,
@@ -194,10 +203,11 @@ const PendingInvoiceReport: React.FC = () => {
         return finalData.slice(start, end);
     }, [finalData, page, rowsPerPage]);
 
-    const groupedPaginatedData = useMemo(() => {
+    // Group ALL finalData by Group_Name first so each group always keeps all of its items together (not split by date)
+    const groupedAllData = useMemo(() => {
         const groupsMap = new Map<string, any[]>();
-        
-        paginatedRows.forEach((row) => {
+
+        finalData.forEach((row) => {
             const groupName = row.Group_Name || "No Group";
             if (!groupsMap.has(groupName)) {
                 groupsMap.set(groupName, []);
@@ -225,7 +235,13 @@ const PendingInvoiceReport: React.FC = () => {
 
         groups.sort((a, b) => a.groupName.localeCompare(b.groupName));
         return groups;
-    }, [paginatedRows]);
+    }, [finalData]);
+
+    const groupedPaginatedData = useMemo(() => {
+        const start = (page - 1) * rowsPerPage;
+        const end = start + rowsPerPage;
+        return groupedAllData.slice(start, end);
+    }, [groupedAllData, page, rowsPerPage]);
 
     useEffect(() => {
         setPage(1);
@@ -243,7 +259,7 @@ const PendingInvoiceReport: React.FC = () => {
 
     /* ================= EXPORT ================= */
 
-    const reportTitle = toggleMode === "Abstract" ? "Pending Receivable Invoices" : "Pending Payable Invoices";
+    const reportTitle = "Pending Invoice Report";
 
     const getGroupedDataForExport = () => {
         const groupsMap = new Map<string, any[]>();
@@ -311,9 +327,7 @@ const PendingInvoiceReport: React.FC = () => {
             });
 
             // Grand Total Row
-            const bal = toggleMode === "Abstract"
-                ? totalDebitAmount - totalCreditAmount
-                : totalCreditAmount - totalDebitAmount;
+            const bal = totalDebitAmount - totalCreditAmount;
             exportRows.push({
                 "S.No": "",
                 "Account Name": `Grand Total (Bal: ${formatINR(bal)})`,
@@ -369,9 +383,7 @@ const PendingInvoiceReport: React.FC = () => {
             });
 
             // Grand Total Row
-            const bal = toggleMode === "Abstract"
-                ? totalDebitAmount - totalCreditAmount
-                : totalCreditAmount - totalDebitAmount;
+            const bal = totalDebitAmount - totalCreditAmount;
             exportRows.push({
                 "S.No": "",
                 "Account Name": `Grand Total (Bal: ${formatINR(bal)})`,
@@ -462,9 +474,7 @@ const PendingInvoiceReport: React.FC = () => {
             });
 
             // Add Grand Total Row to PDF body
-            const bal = toggleMode === "Abstract"
-                ? totalDebitAmount - totalCreditAmount
-                : totalCreditAmount - totalDebitAmount;
+            const bal = totalDebitAmount - totalCreditAmount;
             tableBody.push([
                 "",
                 `Grand Total (Bal: ${formatINR(bal)})`,
@@ -515,9 +525,7 @@ const PendingInvoiceReport: React.FC = () => {
             });
 
             // Add Grand Total Row to PDF body
-            const bal = toggleMode === "Abstract"
-                ? totalDebitAmount - totalCreditAmount
-                : totalCreditAmount - totalDebitAmount;
+            const bal = totalDebitAmount - totalCreditAmount;
             tableBody.push([
                 "",
                 `Grand Total (Bal: ${formatINR(bal)})`,
@@ -566,10 +574,6 @@ const PendingInvoiceReport: React.FC = () => {
     return (
         <>
             <PageHeader
-                toggleMode={toggleMode}
-                onToggleChange={(mode) => setToggleMode(mode)}
-                abstractLabel="Debtors"
-                expandedLabel="Creditors"
                 onExportExcel={handleExportExcel}
                 onExportPDF={handleExportPDF}
             />
@@ -579,8 +583,10 @@ const PendingInvoiceReport: React.FC = () => {
                 onToggle={() => {
                     setDrawerOpen((prev) => {
                         if (!prev) {
-                            setTempGroups(selectedGroups);
+                            setTempGroup(selectedGroup);
+                            setTempGroupNames(selectedGroupNames);
                             setTempGroupMode(groupMode);
+                            setDrawerRows(null);
                         }
                         return !prev;
                     });
@@ -590,16 +596,52 @@ const PendingInvoiceReport: React.FC = () => {
                 toDate={toDate}
                 onToDateChange={setToDate}
                 onApply={() => {
+                    const activeGroupNames = tempGroupMode === "withGroup" ? tempGroupNames : [];
                     setFilters({
                         Date: { to: toDate },
-                        Group: tempGroupMode === "withGroup" ? tempGroups : [],
+                        AccGroupId: tempGroup ? String(tempGroup.Group_Id) : "",
+                        GroupNames: activeGroupNames,
                         GroupMode: tempGroupMode,
                     });
-                    setSelectedGroups(tempGroupMode === "withGroup" ? tempGroups : []);
+                    setSelectedGroup(tempGroup);
+                    setSelectedGroupNames(activeGroupNames);
                     setGroupMode(tempGroupMode);
+                    setDrawerRows(null);
                     setDrawerOpen(false);
                 }}
             >
+                <Autocomplete
+                    options={accountingGroupOptions}
+                    value={tempGroup}
+                    onChange={async (_, newValue) => {
+                        setTempGroup(newValue);
+                        setTempGroupNames([]);
+                        try {
+                            const res = await RecievablePayableReportService.getRecievablePayable({
+                                Todate: toDate,
+                                Acc_Id: newValue ? newValue.Group_Id : 0,
+                            });
+                            setDrawerRows(res.data?.data || []);
+                        } catch (err) {
+                            console.error("Failed to load group names for accounting group:", err);
+                            setDrawerRows([]);
+                        }
+                    }}
+                    getOptionLabel={(option) => option.Group_Name || ""}
+                    isOptionEqualToValue={(option, value) =>
+                        String(option.Group_Id) === String(value.Group_Id)
+                    }
+                    renderInput={(params) => (
+                        <TextField
+                            {...params}
+                            label="Accounting Group"
+                            placeholder="Select Accounting Group..."
+                            InputLabelProps={{ shrink: true }}
+                        />
+                    )}
+                    sx={{ mb: 2.5 }}
+                />
+
                 <FormControl sx={{ mb: 2, display: "block" }}>
                     <FormLabel sx={{ fontWeight: 600, color: "#1E3A8A", fontSize: "0.875rem", display: "block", mb: 0.5 }}>
                         Grouping Mode
@@ -626,14 +668,14 @@ const PendingInvoiceReport: React.FC = () => {
                     <Autocomplete
                         multiple
                         disableCloseOnSelect
-                        options={uniqueGroupNames}
-                        value={tempGroups}
-                        onChange={(_, newValue) => setTempGroups(newValue)}
+                        options={uniqueDatasetGroupNames}
+                        value={tempGroupNames}
+                        onChange={(_, newValue) => setTempGroupNames(newValue)}
                         renderInput={(params) => (
                             <TextField
                                 {...params}
                                 label="Group Names"
-                                placeholder="Select Groups..."
+                                placeholder="Select Group Names..."
                                 InputLabelProps={{ shrink: true }}
                             />
                         )}
@@ -699,9 +741,7 @@ const PendingInvoiceReport: React.FC = () => {
                                     <TableBody>
                                         {/* Grand Total Row (Top) */}
                                         {finalData.length > 0 && (() => {
-                                            const bal = toggleMode === "Abstract"
-                                                ? totalDebitAmount - totalCreditAmount
-                                                : totalCreditAmount - totalDebitAmount;
+                                            const bal = totalDebitAmount - totalCreditAmount;
                                             return (
                                                 <TableRow sx={{ backgroundColor: "#F8FAFC", borderBottom: "2px solid #cbd5e1" }}>
                                                     <TableCell colSpan={4} sx={{ fontWeight: 700, fontSize: "0.8rem", color: "#1E3A8A" }}>
@@ -720,8 +760,9 @@ const PendingInvoiceReport: React.FC = () => {
                                         {filters.GroupMode === "withGroup" ? (
                                             groupedPaginatedData.length > 0 ? (
                                                 (() => {
-                                                    let sNoCounter = (page - 1) * rowsPerPage;
+                                                    let sNoCounter = 0;
                                                     return groupedPaginatedData.map((group, groupIdx) => {
+                                                        const isCollapsed = Boolean(collapsedGroups[group.groupName]);
                                                         const rowsHtml = group.items.map((row, itemIdx) => {
                                                             sNoCounter++;
                                                             return (
@@ -748,11 +789,30 @@ const PendingInvoiceReport: React.FC = () => {
 
                                                         return (
                                                             <React.Fragment key={group.groupName + groupIdx}>
-                                                                {/* Group Header Row showing totals directly */}
-                                                                <TableRow sx={{ backgroundColor: "#E2E8F0" }}>
-                                                                    <TableCell sx={{ fontWeight: 800, fontSize: "0.8rem", color: "#1E3A8A" }} />
+                                                                {/* Group Header Row showing totals directly (click to collapse/expand) */}
+                                                                <TableRow
+                                                                    onClick={() =>
+                                                                        setCollapsedGroups((prev) => ({
+                                                                            ...prev,
+                                                                            [group.groupName]: !prev[group.groupName],
+                                                                        }))
+                                                                    }
+                                                                    sx={{
+                                                                        backgroundColor: "#E2E8F0",
+                                                                        cursor: "pointer",
+                                                                        userSelect: "none",
+                                                                        "&:hover": { backgroundColor: "#CBD5E1" },
+                                                                    }}
+                                                                >
+                                                                    <TableCell sx={{ fontWeight: 800, fontSize: "0.8rem", color: "#1E3A8A" }}>
+                                                                        {isCollapsed ? (
+                                                                            <ChevronRightIcon sx={{ fontSize: 18, verticalAlign: "middle" }} />
+                                                                        ) : (
+                                                                            <ExpandMoreIcon sx={{ fontSize: 18, verticalAlign: "middle" }} />
+                                                                        )}
+                                                                    </TableCell>
                                                                     <TableCell sx={{ fontWeight: 800, fontSize: "0.8rem", color: "#1E3A8A", py: 1 }}>
-                                                                        {group.groupName}
+                                                                        {group.groupName} ({group.items.length})
                                                                     </TableCell>
                                                                     <TableCell sx={{ fontWeight: 800, fontSize: "0.8rem", color: "#1E3A8A" }} />
                                                                     <TableCell sx={{ fontWeight: 800, fontSize: "0.8rem", color: "#1E3A8A" }} />
@@ -765,7 +825,7 @@ const PendingInvoiceReport: React.FC = () => {
                                                                 </TableRow>
 
                                                                 {/* Group Items */}
-                                                                {rowsHtml}
+                                                                {!isCollapsed && rowsHtml}
                                                             </React.Fragment>
                                                         );
                                                     });
@@ -818,7 +878,11 @@ const PendingInvoiceReport: React.FC = () => {
                             {/* Pagination */}
                             {finalData.length > 0 && (
                                 <CommonPagination
-                                    totalRows={finalData.length}
+                                    totalRows={
+                                        filters.GroupMode === "withGroup"
+                                            ? groupedAllData.length
+                                            : finalData.length
+                                    }
                                     page={page}
                                     rowsPerPage={rowsPerPage}
                                     onPageChange={setPage}

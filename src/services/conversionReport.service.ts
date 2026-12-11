@@ -1,3 +1,76 @@
+import axios from "axios";
+import dayjs from "dayjs";
+import { getBaseURL } from "../config/portalBaseURL";
+
+export interface ProductionGeneralInfoItem {
+    invoice_no?: string;
+    PR_Inv_Id?: string;
+    Trans_Id: string | number;
+    Ledger_Date?: string;
+    Process_date?: string;
+    Branch_Id?: number;
+    P_No?: string;
+    VoucherType?: number | string;
+    Process_no?: string;
+    BillType?: string;
+    Machine_No?: string;
+    Godownlocation?: number | string;
+    StartDateTime?: string | null;
+    EndDateTime?: string | null;
+    Narration?: string | null;
+    PR_Status?: string;
+    sourceType?: string;
+    Created_By?: string;
+    [key: string]: any;
+}
+
+export interface ProductionSourceItem {
+    Product_Id?: string | number;
+    Product_Name?: string;
+    Batch_Name?: string;
+    Godown_Id?: string | number;
+    Godown_Name?: string;
+    Bill_Qty?: number | string;
+    Rate?: number | string;
+    Sour_Amt?: number | string;
+    Trans_Id: string | number;
+    Sour_Unit?: string;
+    Stock_Item?: string;
+    Stock_Group?: string;
+    [key: string]: any;
+}
+
+export interface ProductionDestinationItem {
+    Product_Id?: string | number;
+    Product_Name?: string;
+    Batch_Name?: string;
+    Godown_Id?: string | number;
+    Godown_Name?: string;
+    Bill_Qty?: number | string;
+    Rate?: number | string;
+    Dest_Amt?: number | string;
+    Trans_Id: string | number;
+    Dest_Unit?: string;
+    Stock_Item?: string;
+    Stock_Group?: string;
+    [key: string]: any;
+}
+
+export interface ProductionStaffInfoItem {
+    Trans_Id: string | number;
+    Cost_Center_Name?: string | null;
+    Cost_Category?: string | null;
+    Cost_Category_Allias?: string | null;
+    [key: string]: any;
+}
+
+export interface ProductionDetailedDatasets {
+    Generalinfo: ProductionGeneralInfoItem[];
+    Sourceinfo: ProductionSourceItem[];
+    Destinationinfo: ProductionDestinationItem[];
+    StaffInfo: ProductionStaffInfoItem[];
+}
+
 export interface ConversionTonnageRow {
     category: string;
     input: number | string;
@@ -52,6 +125,13 @@ export interface ConversionExpandedRow {
     staffManHours: string;
     assetsDurations: string;
     items: ConversionLineItem[];
+    rawGeneral?: ProductionGeneralInfoItem;
+    rawStaff?: ProductionStaffInfoItem[];
+    durationMinutes?: number;
+    startTime?: string;
+    endTime?: string;
+    totalCost?: number;
+    [key: string]: any;
 }
 
 export interface ConversionStaffLogItem {
@@ -82,630 +162,368 @@ export interface ConversionStaffAndAssetData {
     };
 }
 
-const MOCK_CONVERSION_ABSTRACT: ConversionAbstractData = {
-    tonnageSummary: [
-        { category: "Adj Tonnage", input: 5146, output: 4542, wastage: 604 },
-        { category: "Wt.Chk Tonnage", input: 15113, output: 15026, wastage: 87 },
-        { category: "Cleaning Tonnage", input: 2658, output: 2551, wastage: 107 },
-        { category: "Atty Tonnage", input: "-", output: "-", wastage: "-" },
-        { category: "Diff tonnage", input: 69145, output: 69100, wastage: 45 },
-    ],
-    overview: {
-        totalConversionEntries: 12,
-        totalInputQuantity: 92063,
-        totalOutputQuantity: 91221,
-        totalWastage: 842,
-        conversionYield: "99%",
-        totalDurations: "-",
-        totalStaffInvolved: 12,
-        totalConversionCost: "-",
-        averageCostPerTonnage: "-",
-    },
+const toCleanString = (val: unknown): string => String(val ?? "").trim();
+
+const toSafeNumber = (val: unknown): number => {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : 0;
 };
 
-const MOCK_CONVERSION_EXPANDED_ROWS: ConversionExpandedRow[] = [
-    {
-        id: "conv-1",
-        sno: 1,
-        date: "23/11/2026",
-        vchNo: "GA/002430/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 300,
-        productions: "",
-        to: "",
-        pTonnage: 300,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "DD GRAM-DHALL 50KG",
-                from: "Main Location",
-                cTonnage: 300,
-                productions: "SMT GRAM-DHALL 30KG",
-                to: "Main Location",
-                pTonnage: 300,
-            },
-        ],
-    },
-    {
-        id: "conv-2",
-        sno: 2,
-        date: "23/11/2026",
-        vchNo: "GA/002429/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 60,
-        productions: "",
-        to: "",
-        pTonnage: 60,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "SUMO MALDA 30KG",
-                from: "Main Location",
-                cTonnage: 60,
-                productions: "SMT MALDA 30KG",
-                to: "Main Location",
-                pTonnage: 60,
-            },
-        ],
-    },
-    {
-        id: "conv-3",
-        sno: 3,
-        date: "23/11/2026",
-        vchNo: "GA/002431/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 30,
-        productions: "",
-        to: "",
-        pTonnage: 30,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "999 WHITEGRAM-AA 30KG",
-                from: "Main Location",
-                cTonnage: 30,
-                productions: "999 WhiteGram-AA 1kg",
-                to: "Main Location",
-                pTonnage: 30,
-            },
-        ],
-    },
-    {
-        id: "conv-4",
-        sno: 4,
-        date: "23/11/2026",
-        vchNo: "GA/002422/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 9.7,
-        productions: "",
-        to: "",
-        pTonnage: 2.6,
-        conversionWastage: "",
-        diff: -7.1,
-        diffPercent: -73.2,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "1000 Whitegram-AA 1Kg",
-                from: "Main Location",
-                cTonnage: 3,
-                productions: "5-Star Whitegram-AA 1kg",
-                to: "Main Location",
-                pTonnage: 1.5,
-                staffInvolved: "VELMURUGAN",
-            },
-            {
-                consumption: "Akash Toor-Dhall 1kg",
-                from: "Main Location",
-                cTonnage: 1.9,
-                productions: "Black Rice 1kg",
-                to: "Main Location",
-                pTonnage: 0.6,
-            },
-            {
-                consumption: "Batcha Gulabi 1kg",
-                from: "Main Location",
-                cTonnage: 1.8,
-                productions: "G.R Toor-Dhall 1kg",
-                to: "Main Location",
-                pTonnage: 0.5,
-            },
-            {
-                consumption: "Brazil Thattai 1kg",
-                from: "Main Location",
-                cTonnage: 0.1,
-            },
-            {
-                consumption: "USA Green-Peas 1kg",
-                from: "Main Location",
-                cTonnage: 2,
-            },
-            {
-                consumption: "II Moong 1kg",
-                from: "Main Location",
-                cTonnage: 0.9,
-            },
-        ],
-    },
-    {
-        id: "conv-5",
-        sno: 5,
-        date: "23/11/2026",
-        vchNo: "GA/002423/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 30,
-        productions: "",
-        to: "",
-        pTonnage: 30,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "DD PEAS-DHALL 30KG",
-                from: "Main Location",
-                cTonnage: 30,
-                productions: "ROSE PEAS-DHALL 30KG",
-                to: "Main Location",
-                pTonnage: 30,
-            },
-        ],
-    },
-    {
-        id: "conv-6",
-        sno: 6,
-        date: "23/11/2026",
-        vchNo: "GA/002424/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 400,
-        productions: "",
-        to: "",
-        pTonnage: 400,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "ROSE PEAS-DHALL 50KG",
-                from: "Main Location",
-                cTonnage: 400,
-                productions: "DD PEAS-DHALL 50KG",
-                to: "Main Location",
-                pTonnage: 400,
-            },
-        ],
-    },
-    {
-        id: "conv-7",
-        sno: 7,
-        date: "23/11/2026",
-        vchNo: "GA/002425/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 150,
-        productions: "",
-        to: "",
-        pTonnage: 150,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "NADU MOONG 50KG",
-                from: "Main Location",
-                cTonnage: 150,
-                productions: "NADU MOONG 30KG",
-                to: "Main Location",
-                pTonnage: 150,
-            },
-        ],
-    },
-    {
-        id: "conv-8",
-        sno: 8,
-        date: "23/11/2026",
-        vchNo: "GA/002426/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 60,
-        productions: "",
-        to: "",
-        pTonnage: 60,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "BLACK PEARL BLACKKANAM 30KG",
-                from: "Main Location",
-                cTonnage: 60,
-                productions: "BLACK-PEARL BLACKKANAM 50KG",
-                to: "Main Location",
-                pTonnage: 50,
-            },
-            {
-                productions: "Black-Pearl Blackkanam 1kg",
-                to: "Main Location",
-                pTonnage: 10,
-            },
-        ],
-    },
-    {
-        id: "conv-9",
-        sno: 9,
-        date: "23/11/2026",
-        vchNo: "GA/002428/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 50,
-        productions: "",
-        to: "",
-        pTonnage: 50,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "G.R TOOR-DHALL 50KG",
-                from: "Main Location",
-                cTonnage: 50,
-                productions: "G.R TOOR-DHALL 30KG",
-                to: "Main Location",
-                pTonnage: 30,
-            },
-            {
-                productions: "G.R Toor-Dhall 1kg",
-                to: "Main Location",
-                pTonnage: 20,
-            },
-        ],
-    },
-    {
-        id: "conv-10",
-        sno: 10,
-        date: "23/11/2026",
-        vchNo: "GA/002427/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 30,
-        productions: "",
-        to: "",
-        pTonnage: 30,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "STRAWBERRY MOONG 30KG",
-                from: "Main Location",
-                cTonnage: 30,
-                productions: "Strawberry Moong 1Kg",
-                to: "Main Location",
-                pTonnage: 30,
-            },
-        ],
-    },
-    {
-        id: "conv-11",
-        sno: 11,
-        date: "23/11/2026",
-        vchNo: "GA/002432/26-27",
-        voucher: "ON_G.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 1,
-        productions: "",
-        to: "",
-        pTonnage: 1,
-        conversionWastage: "",
-        diff: 0,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "AM-Rengoon Mochai 1kg",
-                from: "Main Location",
-                cTonnage: 1,
-                productions: "AM-Rengoon Mochai 1kg",
-                to: "Main Location",
-                pTonnage: 1,
-            },
-        ],
-    },
-    {
-        id: "conv-12",
-        sno: 12,
-        date: "23/11/2026",
-        vchNo: "MA/003509/26-27",
-        voucher: "ON_M.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 1.1,
-        productions: "",
-        to: "",
-        pTonnage: 0,
-        conversionWastage: "",
-        diff: -1.1,
-        diffPercent: -100,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "Nadu Moong 1kg",
-                from: "Smt Mill",
-                cTonnage: 0.5,
-                staffInvolved: "VASUGI",
-            },
-            {
-                consumption: "AM-Rengoon Mochai 1kg",
-                from: "Smt Mill",
-                cTonnage: 0.6,
-                staffInvolved: "A.KAVITHA",
-            },
-            {
-                staffInvolved: "THEERTHAM",
-            },
-        ],
-    },
-    {
-        id: "conv-13",
-        sno: 13,
-        date: "23/11/2026",
-        vchNo: "MA/003501/26-27",
-        voucher: "ON_M.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 90,
-        productions: "",
-        to: "",
-        pTonnage: 0,
-        conversionWastage: "",
-        diff: -90,
-        diffPercent: -100,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "LION MASOOR-DHALL 30KG",
-                from: "Smt Mill",
-                cTonnage: 30,
-            },
-            {
-                consumption: "SMT MOONG DHALL 30KG",
-                from: "Smt Mill",
-                cTonnage: 30,
-            },
-            {
-                consumption: "AM-RENGOON MOCHAI 30KG",
-                from: "Smt Mill",
-                cTonnage: 30,
-            },
-        ],
-    },
-    {
-        id: "conv-14",
-        sno: 14,
-        date: "23/11/2026",
-        vchNo: "MA/003508/26-27",
-        voucher: "ON_M.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 92,
-        productions: "",
-        to: "",
-        pTonnage: 90,
-        conversionWastage: "",
-        diff: -2,
-        diffPercent: -2.17,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                consumption: "Salippu-Kadalai Mochai 1kg",
-                from: "Smt Mill",
-                cTonnage: 30,
-                productions: "SALIPPU-KADALAI MOCHAI 30KG",
-                to: "Smt Mill",
-                pTonnage: 30,
-                staffInvolved: "VASUGI",
-            },
-            {
-                consumption: "1000 Whitegram-AA 1Kg",
-                from: "Smt Mill",
-                cTonnage: 30,
-                productions: "1000 WHITEGRAM-AA 30KG",
-                to: "Smt Mill",
-                pTonnage: 30,
-                staffInvolved: "A.KAVITHA",
-            },
-            {
-                consumption: "AM-Rengoon Mochai 1kg",
-                from: "Smt Mill",
-                cTonnage: 30,
-                productions: "AM-RENGOON MOCHAI 30KG",
-                to: "Smt Mill",
-                pTonnage: 30,
-                staffInvolved: "THEERTHAM",
-            },
-            {
-                consumption: "ZZ AM.MOCHAI-BAG 30KG",
-                from: "Smt Mill",
-                cTonnage: 1,
-            },
-            {
-                consumption: "ZZ SKYPE-BAG 30KG",
-                from: "Smt Mill",
-                cTonnage: 1,
-            },
-        ],
-    },
-    {
-        id: "conv-15",
-        sno: 15,
-        date: "23/11/2026",
-        vchNo: "MA/003502/26-27",
-        voucher: "ON_M.ADJ - SJ",
-        consumption: "",
-        from: "",
-        cTonnage: 0,
-        productions: "",
-        to: "",
-        pTonnage: 1.4,
-        conversionWastage: "",
-        diff: 1.4,
-        diffPercent: 0,
-        narration: "",
-        staffInvolved: "",
-        staffManHours: "",
-        assetsDurations: "",
-        items: [
-            {
-                productions: "Mochai Kalivu 1kg",
-                to: "Smt Mill",
-                pTonnage: 0.1,
-                staffInvolved: "VASUGI",
-            },
-            {
-                productions: "II Thattai Dhall 1kg",
-                to: "Smt Mill",
-                pTonnage: 0.8,
-                staffInvolved: "A.KAVITHA",
-            },
-            {
-                productions: "II Malda-Dhall 1kg",
-                to: "Smt Mill",
-                pTonnage: 0.5,
-                staffInvolved: "THEERTHAM",
-            },
-        ],
-    },
-];
+const round2 = (val: number): number => Number(val.toFixed(2));
 
-const MOCK_STAFF_ASSET_DETAILS: ConversionStaffAndAssetData = {
-    generalInfo: {
-        date: "23-11-2026",
-        conversionType: "Cleaning",
-        totalInQty: 5000,
-        totalOutQty: 4900,
-        wastage: 100,
-        narration: "-",
-        staffInvolved: 4,
-    },
-    staffInfo: [
-        { staffInvolved: "Saravanan", startTime: "01:10 PM", endTime: "01:20 PM", durations: "00:10" },
-        { staffInvolved: "Kumar", startTime: "01:10 PM", endTime: "01:30 PM", durations: "00:20" },
-        { staffInvolved: "PAVAN KUMAR", startTime: "01:10 PM", endTime: "03:11 PM", durations: "02:01" },
-        { staffInvolved: "UDAY KUMAR", startTime: "01:10 PM", endTime: "03:11 PM", durations: "02:01" },
-    ],
-    assetsInfo: {
-        assetName: "Colour Sort",
-        startTime: "02:11 PM",
-        endTime: "03:11 PM",
-        duration: "01:00",
-        conversionCost: "-",
-        staffManHours: "04:32",
-    },
+const formatApiDate = (val?: string | null): string => {
+    const raw = toCleanString(val);
+    if (!raw || raw.startsWith("1900-01-01")) return "-";
+    const iso = raw.length >= 10 ? raw.slice(0, 10) : raw;
+    const parsed = dayjs(iso);
+    return parsed.isValid() ? parsed.format("DD/MM/YYYY") : raw;
+};
+
+const formatApiTime = (val?: string | null): string => {
+    const raw = toCleanString(val);
+    if (!raw || raw.startsWith("1900-01-01")) return "-";
+    const parsed = dayjs(raw);
+    return parsed.isValid() ? parsed.format("hh:mm A") : "-";
+};
+
+const formatDurationMinutes = (minutes: number): string => {
+    if (!Number.isFinite(minutes) || minutes <= 0) return "-";
+    const hrs = Math.floor(minutes / 60);
+    const mins = minutes % 60;
+    return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+};
+
+const computeDuration = (
+    startIso?: string | null,
+    endIso?: string | null
+): { minutes: number; formatted: string } => {
+    const sRaw = toCleanString(startIso);
+    const eRaw = toCleanString(endIso);
+    if (!sRaw || !eRaw || sRaw.startsWith("1900-01-01") || eRaw.startsWith("1900-01-01")) {
+        return { minutes: 0, formatted: "-" };
+    }
+    const start = dayjs(sRaw);
+    const end = dayjs(eRaw);
+    if (!start.isValid() || !end.isValid()) return { minutes: 0, formatted: "-" };
+    const diffMins = end.diff(start, "minute");
+    if (!Number.isFinite(diffMins) || diffMins <= 0) return { minutes: 0, formatted: "-" };
+    return { minutes: diffMins, formatted: formatDurationMinutes(diffMins) };
+};
+
+export const extractProductionDetailedDatasets = (
+    payload: any
+): ProductionDetailedDatasets => {
+    const root =
+        payload?.data && !Array.isArray(payload.data)
+            ? payload.data
+            : payload || {};
+    return {
+        Generalinfo: Array.isArray(root.Generalinfo) ? root.Generalinfo : [],
+        Sourceinfo: Array.isArray(root.Sourceinfo) ? root.Sourceinfo : [],
+        Destinationinfo: Array.isArray(root.Destinationinfo) ? root.Destinationinfo : [],
+        StaffInfo: Array.isArray(root.StaffInfo) ? root.StaffInfo : [],
+    };
+};
+
+export const buildConversionReportData = (
+    datasets: ProductionDetailedDatasets,
+    voucherFilter = "All"
+): {
+    abstractData: ConversionAbstractData;
+    expandedRows: ConversionExpandedRow[];
+    voucherOptions: string[];
+} => {
+    const sourceByTrans = new Map<string, ProductionSourceItem[]>();
+    datasets.Sourceinfo.forEach((s) => {
+        const tid = toCleanString(s.Trans_Id);
+        if (!tid) return;
+        if (!sourceByTrans.has(tid)) sourceByTrans.set(tid, []);
+        sourceByTrans.get(tid)!.push(s);
+    });
+
+    const destByTrans = new Map<string, ProductionDestinationItem[]>();
+    datasets.Destinationinfo.forEach((d) => {
+        const tid = toCleanString(d.Trans_Id);
+        if (!tid) return;
+        if (!destByTrans.has(tid)) destByTrans.set(tid, []);
+        destByTrans.get(tid)!.push(d);
+    });
+
+    const staffByTrans = new Map<string, ProductionStaffInfoItem[]>();
+    datasets.StaffInfo.forEach((st) => {
+        const tid = toCleanString(st.Trans_Id);
+        const name = toCleanString(st.Cost_Center_Name);
+        if (!tid || !name) return;
+        if (!staffByTrans.has(tid)) staffByTrans.set(tid, []);
+        staffByTrans.get(tid)!.push(st);
+    });
+
+    const voucherSet = new Set<string>();
+    const allExpandedRows: ConversionExpandedRow[] = datasets.Generalinfo.map(
+        (gen, idx) => {
+            const tid = toCleanString(gen.Trans_Id) || `row-${idx + 1}`;
+            const sources = sourceByTrans.get(tid) || [];
+            const dests = destByTrans.get(tid) || [];
+            const staffs = staffByTrans.get(tid) || [];
+
+            const voucherLabel =
+                toCleanString(gen.Voucher_Type) ||
+                toCleanString(gen.sourceType) ||
+                (gen.Voucher_Type !== undefined ? String(gen.Voucher_Type) : "-");
+            if (voucherLabel && voucherLabel !== "-") {
+                voucherSet.add(voucherLabel);
+            }
+
+            const cTonnage = round2(
+                sources.reduce((sum, s) => sum + toSafeNumber(s.Bill_Qty), 0)
+            );
+            const pTonnage = round2(
+                dests.reduce((sum, d) => sum + toSafeNumber(d.Bill_Qty), 0)
+            );
+            const totalCost = round2(
+                sources.reduce((sum, s) => sum + toSafeNumber(s.Sour_Amt), 0) +
+                dests.reduce((sum, d) => sum + toSafeNumber(d.Dest_Amt), 0)
+            );
+            const wastageVal = round2(cTonnage - pTonnage);
+            const diff = round2(pTonnage - cTonnage);
+            const diffPercent =
+                cTonnage > 0 ? round2((diff / cTonnage) * 100) : 0;
+
+            const uniqueStaffNames = Array.from(
+                new Set(staffs.map((s) => toCleanString(s.Cost_Center_Name)).filter(Boolean))
+            );
+            const staffInvolvedStr =
+                uniqueStaffNames.length > 0 ? uniqueStaffNames.join(", ") : "-";
+
+            const dur = computeDuration(gen.StartDateTime, gen.EndDateTime);
+
+            const lineCount = Math.max(sources.length, dests.length);
+            const items: ConversionLineItem[] = [];
+            for (let i = 0; i < lineCount; i++) {
+                const src = sources[i];
+                const dst = dests[i];
+                items.push({
+                    consumption: src ? toCleanString(src.Product_Name) : "",
+                    from: src ? toCleanString(src.Godown_Name) : "",
+                    cTonnage: src ? toSafeNumber(src.Bill_Qty) : "",
+                    productions: dst ? toCleanString(dst.Product_Name) : "",
+                    to: dst ? toCleanString(dst.Godown_Name) : "",
+                    pTonnage: dst ? toSafeNumber(dst.Bill_Qty) : "",
+                    staffInvolved: i === 0 && uniqueStaffNames.length > 0 ? staffInvolvedStr : "",
+                });
+            }
+
+            const uniqueSrcNames = Array.from(
+                new Set(sources.map((s) => toCleanString(s.Product_Name)).filter(Boolean))
+            );
+            const uniqueFromGodowns = Array.from(
+                new Set(sources.map((s) => toCleanString(s.Godown_Name)).filter(Boolean))
+            );
+            const uniqueDestNames = Array.from(
+                new Set(dests.map((d) => toCleanString(d.Product_Name)).filter(Boolean))
+            );
+            const uniqueToGodowns = Array.from(
+                new Set(dests.map((d) => toCleanString(d.Godown_Name)).filter(Boolean))
+            );
+
+            const joinExtraFields = (list: Record<string, any>[]): Record<string, string> => {
+                const out: Record<string, string> = {};
+                const keys = new Set<string>();
+                list.forEach((item) => Object.keys(item || {}).forEach((k) => keys.add(k)));
+                keys.forEach((k) => {
+                    const vals = Array.from(
+                        new Set(list.map((item) => toCleanString(item?.[k])).filter(Boolean))
+                    );
+                    if (vals.length > 0) {
+                        out[k] = vals.join(", ");
+                    }
+                });
+                return out;
+            };
+
+            return {
+                ...joinExtraFields(staffs),
+                ...joinExtraFields(dests),
+                ...joinExtraFields(sources),
+                ...gen,
+                id: tid,
+                sno: idx + 1,
+                date: formatApiDate(gen.Process_date || gen.Ledger_Date),
+                vchNo: toCleanString(gen.invoice_no) || toCleanString(gen.PR_Inv_Id) || tid,
+                voucher: voucherLabel,
+                consumption: uniqueSrcNames.length === 1 ? uniqueSrcNames[0] : uniqueSrcNames.length > 1 ? `${uniqueSrcNames.length} Items` : "",
+                from: uniqueFromGodowns.join(", "),
+                cTonnage,
+                productions: uniqueDestNames.length === 1 ? uniqueDestNames[0] : uniqueDestNames.length > 1 ? `${uniqueDestNames.length} Items` : "",
+                to: uniqueToGodowns.join(", "),
+                pTonnage,
+                conversionWastage: wastageVal !== 0 ? wastageVal : 0,
+                diff,
+                diffPercent,
+                narration: toCleanString(gen.Narration),
+                staffInvolved: staffInvolvedStr,
+                staffManHours: dur.formatted,
+                assetsDurations: dur.formatted,
+                items,
+                rawGeneral: gen,
+                rawStaff: staffs,
+                durationMinutes: dur.minutes,
+                startTime: formatApiTime(gen.StartDateTime),
+                endTime: formatApiTime(gen.EndDateTime),
+                totalCost,
+            };
+        }
+    );
+
+    const expandedRows =
+        voucherFilter && voucherFilter !== "All"
+            ? allExpandedRows.filter((r) => r.voucher === voucherFilter)
+            : allExpandedRows;
+
+    const categoryMap = new Map<string, { input: number; output: number }>();
+    expandedRows.forEach((r) => {
+        const rawVoucherType =
+            (r as any).Voucher_Type ??
+            (r as any).Voucher_type ??
+            (r as any).voucher_type ??
+            r.rawGeneral?.Voucher_Type ??
+            r.rawGeneral?.Voucher_type ??
+            r.rawGeneral?.voucher_type ??
+            (r as any).Voucher_Name ??
+            r.rawGeneral?.Voucher_Name ??
+            r.rawGeneral?.VoucherType ??
+            (r as any).VoucherType;
+        const cat =
+            rawVoucherType !== undefined &&
+                rawVoucherType !== null &&
+                String(rawVoucherType).trim() !== ""
+                ? String(rawVoucherType).trim()
+                : "Other";
+        const cur = categoryMap.get(cat) || { input: 0, output: 0 };
+        cur.input = round2(cur.input + r.cTonnage);
+        cur.output = round2(cur.output + r.pTonnage);
+        categoryMap.set(cat, cur);
+    });
+
+    const tonnageSummary: ConversionTonnageRow[] = Array.from(
+        categoryMap.entries()
+    )
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([category, vals]) => ({
+            category,
+            input: vals.input === 0 && vals.output === 0 ? "-" : vals.input,
+            output: vals.input === 0 && vals.output === 0 ? "-" : vals.output,
+            wastage:
+                vals.input === 0 && vals.output === 0
+                    ? "-"
+                    : round2(vals.input - vals.output),
+        }));
+
+    const totalInputQuantity = round2(
+        expandedRows.reduce((s, r) => s + r.cTonnage, 0)
+    );
+    const totalOutputQuantity = round2(
+        expandedRows.reduce((s, r) => s + r.pTonnage, 0)
+    );
+    const totalWastage = round2(totalInputQuantity - totalOutputQuantity);
+    const conversionYield =
+        totalInputQuantity > 0
+            ? `${Math.round((totalOutputQuantity / totalInputQuantity) * 100)}%`
+            : "0%";
+
+    const totalDurationMins = expandedRows.reduce(
+        (s, r) => s + (r.durationMinutes || 0),
+        0
+    );
+    const uniqueAllStaff = new Set<string>();
+    expandedRows.forEach((r) => {
+        (r.rawStaff || []).forEach((st) => {
+            const name = toCleanString(st.Cost_Center_Name);
+            if (name) uniqueAllStaff.add(name.toUpperCase());
+        });
+    });
+
+    const grandTotalCost = round2(
+        expandedRows.reduce((s, r) => s + (r.totalCost || 0), 0)
+    );
+
+    const abstractData: ConversionAbstractData = {
+        tonnageSummary,
+        overview: {
+            totalConversionEntries: expandedRows.length,
+            totalInputQuantity,
+            totalOutputQuantity,
+            totalWastage,
+            conversionYield,
+            totalDurations:
+                totalDurationMins > 0 ? formatDurationMinutes(totalDurationMins) : "-",
+            totalStaffInvolved:
+                uniqueAllStaff.size > 0 ? uniqueAllStaff.size : "-",
+            totalConversionCost: grandTotalCost > 0 ? grandTotalCost : "-",
+            averageCostPerTonnage:
+                grandTotalCost > 0 && totalOutputQuantity > 0
+                    ? round2(grandTotalCost / totalOutputQuantity)
+                    : "-",
+        },
+    };
+
+    return {
+        abstractData,
+        expandedRows,
+        voucherOptions: ["All", ...Array.from(voucherSet).sort((a, b) => a.localeCompare(b))],
+    };
+};
+
+export const buildConversionStaffAndAsset = (
+    row: ConversionExpandedRow
+): ConversionStaffAndAssetData => {
+    const startTime = row.startTime || "-";
+    const endTime = row.endTime || "-";
+    const dur = row.assetsDurations || "-";
+    const staffNames = Array.from(
+        new Set(
+            (row.rawStaff || [])
+                .map((s) => toCleanString(s.Cost_Center_Name))
+                .filter(Boolean)
+        )
+    );
+
+    return {
+        generalInfo: {
+            date: row.date,
+            conversionType: row.voucher,
+            totalInQty: row.cTonnage,
+            totalOutQty: row.pTonnage,
+            wastage: round2(row.cTonnage - row.pTonnage),
+            narration: row.narration || "-",
+            staffInvolved: staffNames.length,
+        },
+        staffInfo: staffNames.map((name) => ({
+            staffInvolved: name,
+            startTime,
+            endTime,
+            durations: dur,
+        })),
+        assetsInfo: {
+            assetName: toCleanString(row.rawGeneral?.Machine_No) || "-",
+            startTime,
+            endTime,
+            duration: dur,
+            conversionCost: row.totalCost && row.totalCost > 0 ? row.totalCost : "-",
+            staffManHours: dur,
+        },
+    };
 };
 
 export const ConversionReportService = {
-    getConversionAbstract: async (_params?: {
+    getProductionDetailedReport: async (params?: {
         Fromdate?: string;
         Todate?: string;
-        Voucher?: string;
-    }): Promise<ConversionAbstractData> => {
-        return MOCK_CONVERSION_ABSTRACT;
-    },
-
-    getConversionExpanded: async (params?: {
-        Fromdate?: string;
-        Todate?: string;
-        Voucher?: string;
-    }): Promise<ConversionExpandedRow[]> => {
-        if (params?.Voucher && params.Voucher !== "All") {
-            return MOCK_CONVERSION_EXPANDED_ROWS.filter(
-                (r) => r.voucher === params.Voucher
-            );
-        }
-        return MOCK_CONVERSION_EXPANDED_ROWS;
-    },
-
-    getConversionStaffAndAssetDetails: async (
-        _entryId: string
-    ): Promise<ConversionStaffAndAssetData> => {
-        return MOCK_CONVERSION_ASSET_DETAILS_WITH_DEFAULTS();
+    }): Promise<ProductionDetailedDatasets> => {
+        const response = await axios.get(
+            `${getBaseURL()}api/reports/externalAPI/productionDetailedReport`,
+            { params }
+        );
+        return extractProductionDetailedDatasets(response.data);
     },
 };
-
-function MOCK_CONVERSION_ASSET_DETAILS_WITH_DEFAULTS(): ConversionStaffAndAssetData {
-    return MOCK_STAFF_ASSET_DETAILS;
-}

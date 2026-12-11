@@ -25,6 +25,7 @@ import {
 } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
 import GroupWorkIcon from "@mui/icons-material/GroupWork";
+import FunctionsIcon from "@mui/icons-material/Functions";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
@@ -56,6 +57,10 @@ import { SortableHeaderLabel } from "../../Components/SortableHeaderLabel";
 import { NumericalFilterMenu } from "../../Components/NumericalFilterMenu";
 import { useNumericalFilter } from "../../hooks/useNumericalFilter";
 import { SettingsService } from "../../services/reportSettings.services";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import {
     TURNOVER_SALES_KEYS,
     TurnoverInventoryItem,
@@ -65,6 +70,7 @@ import {
     buildTurnoverRatioRows,
     calculateStockAvailableDays,
     getStockStatusInfo,
+    mergeSalesAndStockProducts,
 } from "../../services/turnoverratioreport.service";
 
 interface ColumnConfig {
@@ -79,7 +85,7 @@ interface ColumnConfig {
 const DEFAULT_ENABLED_COLUMNS: ColumnConfig[] = [
     { key: "Item_Name", label: "Item Name", enabled: true, isNumeric: false, order: 0 },
     { key: "LM", label: "LM", enabled: true, isNumeric: true, order: 1 },
-    { key: "Total_Qty", label: "Current Stock", enabled: true, isNumeric: true, order: 2 },
+    { key: "Bal_Qty", label: "Current Stock", enabled: true, isNumeric: true, order: 2 },
     { key: "Stock_Available_Days", label: "Stock Available Days", enabled: true, isNumeric: true, order: 3 },
     { key: "Status", label: "Status", enabled: true, isNumeric: false, order: 4 },
     { key: "Purchase_Expected", label: "Purchase Expected", enabled: true, isNumeric: false, order: 5 },
@@ -91,6 +97,7 @@ const KNOWN_DISABLED_LABELS: Record<string, { label: string; isNumeric?: boolean
     M2: { label: "M2", isNumeric: true },
     M3: { label: "M3", isNumeric: true },
     M9: { label: "M9", isNumeric: true },
+    Total_Qty: { label: "Total Qty", isNumeric: true },
     Stock_Group: { label: "Stock Group" },
     Group_ST: { label: "Group ST" },
     Brand: { label: "Brand" },
@@ -111,6 +118,7 @@ const NUMERIC_KEYS = [
     "LM",
     "M3",
     "M9",
+    "Bal_Qty",
     "Total_Qty",
     "Stock_Available_Days",
 ];
@@ -126,7 +134,8 @@ const formatNumber = (val: number, decimals = 2): string => {
 
 const buildColumnsFromProducts = (
     rawList: TurnoverInventoryItem[],
-    templateCols?: any[] | null
+    templateCols?: any[] | null,
+    derivedDefs: DerivedColumnDefinition[] = []
 ): ColumnConfig[] => {
     const knownKeys = new Set(DEFAULT_ENABLED_COLUMNS.map((c) => c.key));
     const extraCols: ColumnConfig[] = [];
@@ -153,14 +162,20 @@ const buildColumnsFromProducts = (
     const baseCols: ColumnConfig[] = [...DEFAULT_ENABLED_COLUMNS, ...extraCols];
 
     if (templateCols && templateCols.length > 0) {
-        const templateBased = templateCols.map((t, idx) => ({
-            key: t.key,
-            label: t.label || t.key,
-            enabled: Boolean(t.enabled),
-            order: t.order ?? idx,
-            groupBy: t.groupBy ?? 0,
-            isNumeric: NUMERIC_KEYS.includes(t.key),
-        }));
+        const templateBased = templateCols.map((t, idx) => {
+            const derivedMatch = derivedDefs.find((d) => d.id === t.key);
+            return {
+                key: t.key,
+                label: derivedMatch?.name || t.label || t.key,
+                enabled: Boolean(t.enabled),
+                order: t.order ?? idx,
+                groupBy: t.groupBy ?? 0,
+                isNumeric:
+                    Boolean(derivedMatch) ||
+                    String(t.key).startsWith("derived__") ||
+                    NUMERIC_KEYS.includes(t.key),
+            };
+        });
         const missing = baseCols
             .filter((b) => !templateBased.some((t) => t.key === b.key))
             .map((b, idx) => ({
@@ -168,7 +183,16 @@ const buildColumnsFromProducts = (
                 enabled: false,
                 order: templateBased.length + idx,
             }));
-        return [...templateBased, ...missing];
+        const missingDerived = derivedDefs
+            .filter((d) => !templateBased.some((t) => t.key === d.id))
+            .map((d, idx) => ({
+                key: d.id,
+                label: d.name,
+                enabled: true,
+                isNumeric: true,
+                order: templateBased.length + missing.length + idx,
+            }));
+        return [...templateBased, ...missing, ...missingDerived];
     }
 
     return baseCols;
@@ -231,11 +255,16 @@ const TurnoverRatioReport: React.FC = () => {
     const [rowsPerPage, setRowsPerPage] = useState(100);
     const [drawerOpen, setDrawerOpen] = useState(false);
 
-    // Date filters in ReportFilterDrawer
+    // Date & Divisor filters in ReportFilterDrawer
     const [fromDate, setFromDate] = useState(today);
     const [toDate, setToDate] = useState(today);
     const [tempFromDate, setTempFromDate] = useState(today);
     const [tempToDate, setTempToDate] = useState(today);
+    const [salesDivisor, setSalesDivisor] = useState<number | null>(null);
+    const [tempSalesDivisor, setTempSalesDivisor] = useState<string>("");
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
 
     // PageHeader Group By state
     const [groupDialogOpen, setGroupDialogOpen] = useState(false);
@@ -260,16 +289,27 @@ const TurnoverRatioReport: React.FC = () => {
     const loadData = useCallback(async (fromStr: string, toStr: string) => {
         try {
             setLoading(true);
-            const res = await TurnoverRatioReportService.getSalesProducts({
-                Fromdate: fromStr,
-                Todate: toStr,
-            });
-            const rawList: TurnoverInventoryItem[] = Array.isArray(res.data?.data)
-                ? res.data.data
-                : Array.isArray(res.data)
-                    ? (res.data as any)
+            const [salesRes, stockRes] = await Promise.all([
+                TurnoverRatioReportService.getSalesProducts({
+                    Fromdate: fromStr,
+                    Todate: toStr,
+                }),
+                TurnoverRatioReportService.getStorageStock({
+                    Fromdate: fromStr,
+                    Todate: toStr,
+                }),
+            ]);
+            const salesList: TurnoverInventoryItem[] = Array.isArray(salesRes.data?.data)
+                ? salesRes.data.data
+                : Array.isArray(salesRes.data)
+                    ? (salesRes.data as any)
                     : [];
-            setRawItems(rawList);
+            const stockList: TurnoverInventoryItem[] = Array.isArray(stockRes.data?.data)
+                ? stockRes.data.data
+                : Array.isArray(stockRes.data)
+                    ? (stockRes.data as any)
+                    : [];
+            setRawItems(mergeSalesAndStockProducts(salesList, stockList));
             setPage(1);
             setExpandedGroups({});
         } catch (err: any) {
@@ -288,7 +328,7 @@ const TurnoverRatioReport: React.FC = () => {
     useEffect(() => {
         setColumns((prev) => {
             if (templateConfig) {
-                return buildColumnsFromProducts(rawItems, templateConfig);
+                return buildColumnsFromProducts(rawItems, templateConfig, derivedColumns);
             }
             if (rawItems.length === 0) return prev;
             const prevKeys = new Set(prev.map((c) => c.key));
@@ -308,7 +348,7 @@ const TurnoverRatioReport: React.FC = () => {
             });
             return next;
         });
-    }, [rawItems, templateConfig]);
+    }, [rawItems, templateConfig, derivedColumns]);
 
     const enabledColumns = useMemo(
         () => [...columns].filter((c) => c.enabled).sort((a, b) => a.order - b.order),
@@ -320,10 +360,52 @@ const TurnoverRatioReport: React.FC = () => {
         return TURNOVER_SALES_KEYS.filter((k) => enabledSet.has(k));
     }, [enabledColumns]);
 
-    // Compute Stock_Available_Days & Status dynamically from whichever of Y1, M6, M2, LM, M3, M9 are enabled
+    // Keep derived column configs synced inside columns list
+    const syncDerivedColumnsIntoTable = useCallback((nextDerived: DerivedColumnDefinition[]) => {
+        setColumns((prev) => {
+            const derivedIds = new Set(nextDerived.map((d) => d.id));
+            const baseOnly = prev.filter(
+                (c) => !c.key.startsWith("derived__") || derivedIds.has(c.key)
+            );
+            const existingKeys = new Set(baseOnly.map((c) => c.key));
+            let nextOrder = baseOnly.length;
+            const added = nextDerived
+                .filter((d) => !existingKeys.has(d.id))
+                .map((d) => ({
+                    key: d.id,
+                    label: d.name,
+                    enabled: true,
+                    isNumeric: true,
+                    order: nextOrder++,
+                }));
+            return [
+                ...baseOnly.map((c) => {
+                    const matched = nextDerived.find((d) => d.id === c.key);
+                    return matched ? { ...c, label: matched.name, isNumeric: true } : c;
+                }),
+                ...added,
+            ];
+        });
+    }, []);
+
+    // Compute Stock_Available_Days, Status & Derived Columns dynamically
     const computedRows: TurnoverRatioRow[] = useMemo(() => {
-        return buildTurnoverRatioRows(rawItems, enabledSalesKeys);
-    }, [rawItems, enabledSalesKeys]);
+        const baseRows = buildTurnoverRatioRows(rawItems, enabledSalesKeys, salesDivisor ?? 30);
+        if (derivedColumns.length === 0) return baseRows;
+        return baseRows.map((row) => {
+            const nextRow: any = { ...row };
+            const cache: Record<string, number> = {};
+            derivedColumns.forEach((def) => {
+                nextRow[def.id] = evaluateDerivedFormula(nextRow, def, derivedColumns, cache);
+            });
+            return nextRow as TurnoverRatioRow;
+        });
+    }, [rawItems, enabledSalesKeys, salesDivisor, derivedColumns]);
+
+    const allNumericKeys = useMemo(
+        () => [...NUMERIC_KEYS, ...derivedColumns.map((d) => d.id)],
+        [derivedColumns]
+    );
 
     const filteredByHeaders = useMemo(() => {
         return computedRows.filter((row) => {
@@ -348,7 +430,7 @@ const TurnoverRatioReport: React.FC = () => {
         handleSort,
         openFilter,
         filteredAndSortedData,
-    } = useNumericalFilter(filteredByHeaders, NUMERIC_KEYS);
+    } = useNumericalFilter(filteredByHeaders, allNumericKeys);
 
     const primaryGroupKey = groupBy[0] || "";
 
@@ -371,16 +453,17 @@ const TurnoverRatioReport: React.FC = () => {
                 const m3 = items.reduce((s, r) => s + r.M3, 0);
                 const m9 = items.reduce((s, r) => s + r.M9, 0);
                 const totalCurrentStock = items.reduce(
-                    (s, r) => s + (r.Total_Qty > 0 ? r.Total_Qty : 0),
+                    (s, r) => s + (r.Bal_Qty > 0 ? r.Bal_Qty : 0),
                     0
                 );
                 const availableDays = calculateStockAvailableDays(
-                    { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Total_Qty: totalCurrentStock },
-                    enabledSalesKeys
+                    { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Bal_Qty: totalCurrentStock },
+                    enabledSalesKeys,
+                    salesDivisor ?? 30
                 );
                 const statusInfo = getStockStatusInfo(availableDays);
 
-                return {
+                const groupObj: Record<string, any> = {
                     groupValue,
                     items,
                     Y1: y1,
@@ -389,12 +472,20 @@ const TurnoverRatioReport: React.FC = () => {
                     LM: lm,
                     M3: m3,
                     M9: m9,
-                    Total_Qty: totalCurrentStock,
+                    Total_Qty: items.reduce((s, r) => s + r.Total_Qty, 0),
+                    Bal_Qty: totalCurrentStock,
                     Stock_Available_Days: availableDays,
                     Stock_Status: statusInfo.stockStatus,
                     Management_Action: statusInfo.managementAction,
                     Status: `${statusInfo.stockStatus} - ${statusInfo.managementAction}`,
                 };
+                derivedColumns.forEach((def) => {
+                    groupObj[def.id] = items.reduce(
+                        (s, r) => s + (Number((r as any)[def.id]) || 0),
+                        0
+                    );
+                });
+                return groupObj;
             })
             .sort((a, b) => a.groupValue.localeCompare(b.groupValue));
     }, [filteredAndSortedData, primaryGroupKey, enabledSalesKeys]);
@@ -407,23 +498,32 @@ const TurnoverRatioReport: React.FC = () => {
         const m3 = filteredAndSortedData.reduce((s, r) => s + r.M3, 0);
         const m9 = filteredAndSortedData.reduce((s, r) => s + r.M9, 0);
         const totalStock = filteredAndSortedData.reduce(
-            (s, r) => s + (r.Total_Qty > 0 ? r.Total_Qty : 0),
+            (s, r) => s + (r.Bal_Qty > 0 ? r.Bal_Qty : 0),
             0
         );
         const availableDays = calculateStockAvailableDays(
-            { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Total_Qty: totalStock },
-            enabledSalesKeys
+            { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Bal_Qty: totalStock },
+            enabledSalesKeys,
+            salesDivisor ?? 30
         );
-        return {
+        const totalsObj: Record<string, any> = {
             Y1: y1,
             M6: m6,
             M2: m2,
             LM: lm,
             M3: m3,
             M9: m9,
-            Total_Qty: totalStock,
+            Total_Qty: filteredAndSortedData.reduce((s, r) => s + r.Total_Qty, 0),
+            Bal_Qty: totalStock,
             Stock_Available_Days: availableDays,
         };
+        derivedColumns.forEach((def) => {
+            totalsObj[def.id] = filteredAndSortedData.reduce(
+                (s, r) => s + (Number((r as any)[def.id]) || 0),
+                0
+            );
+        });
+        return totalsObj;
     }, [filteredAndSortedData, enabledSalesKeys]);
 
     const paginatedFlatRows = useMemo(() => {
@@ -445,6 +545,8 @@ const TurnoverRatioReport: React.FC = () => {
 
     /* ================= TEMPLATE HANDLERS ================= */
 
+    const DIVISOR_META_KEY = "__SALES_DIVISOR__";
+
     const loadTemplate = async (reportId: number) => {
         try {
             setSelectedTemplateId(reportId);
@@ -452,18 +554,55 @@ const TurnoverRatioReport: React.FC = () => {
                 reportId,
                 typeId: 1,
             });
-            const templateCols = res.data.data.columns || [];
+            const rawTemplateCols = res.data.data.columns || [];
+            const divisorMeta = rawTemplateCols.find((x: any) => x.key === DIVISOR_META_KEY);
+            const templateCols = rawTemplateCols.filter((x: any) => x.key !== DIVISOR_META_KEY);
+
             setTemplateConfig(templateCols);
             const grouped = templateCols
                 .filter((x: any) => x.groupBy > 0)
                 .sort((a: any, b: any) => a.groupBy - b.groupBy)
                 .map((x: any) => x.key);
             setGroupBy(grouped);
+
             if (res.data.data.reportInfo?.Report_Name) {
                 setReportName(res.data.data.reportInfo.Report_Name);
             }
             if (res.data.data.reportInfo?.Parent_Report) {
                 setParentReportName(res.data.data.reportInfo.Parent_Report);
+            }
+
+            const rawPreset =
+                res.data.data.reportInfo?.Preset_Config ??
+                res.data.data.reportInfo?.presetConfig ??
+                res.data.data?.presetConfig;
+            let parsedPreset: any = null;
+            if (rawPreset) {
+                try {
+                    parsedPreset =
+                        typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset;
+                } catch {
+                    parsedPreset = null;
+                }
+            }
+
+            const restoredDivisor = Number(
+                parsedPreset?.salesDivisor ?? divisorMeta?.label
+            );
+            if (Number.isFinite(restoredDivisor) && restoredDivisor > 0) {
+                setSalesDivisor(restoredDivisor);
+                setTempSalesDivisor(String(restoredDivisor));
+            } else {
+                setSalesDivisor(null);
+                setTempSalesDivisor("");
+            }
+
+            if (Array.isArray(parsedPreset?.derivedColumns)) {
+                setDerivedColumns(parsedPreset.derivedColumns);
+                setTempDerivedColumns(parsedPreset.derivedColumns);
+            } else {
+                setDerivedColumns([]);
+                setTempDerivedColumns([]);
             }
         } catch (err) {
             console.error(err);
@@ -480,14 +619,43 @@ const TurnoverRatioReport: React.FC = () => {
             const userData = JSON.parse(localStorage.getItem("user") || "{}");
             const createdBy = userData?.id || 0;
 
-            const payloadColumns = columns.map((c) => ({
-                key: c.key,
-                label: c.label,
-                enabled: c.enabled,
-                order: c.order,
-                groupBy: groupBy.includes(c.key) ? groupBy.indexOf(c.key) + 1 : 0,
-                dataType: c.isNumeric ? "number" : "nvarchar",
-            }));
+            const payloadColumns = columns
+                .filter((c) => c.key !== DIVISOR_META_KEY)
+                .map((c) => ({
+                    key: c.key,
+                    label: c.label,
+                    enabled: c.enabled,
+                    order: c.order,
+                    groupBy: groupBy.includes(c.key) ? groupBy.indexOf(c.key) + 1 : 0,
+                    dataType: c.isNumeric ? "number" : "nvarchar",
+                }));
+
+            const parsedTempDiv = Number(tempSalesDivisor);
+            const divisorToSave =
+                salesDivisor !== null && salesDivisor > 0
+                    ? salesDivisor
+                    : Number.isFinite(parsedTempDiv) && parsedTempDiv > 0
+                        ? parsedTempDiv
+                        : null;
+
+            if (divisorToSave !== null) {
+                payloadColumns.push({
+                    key: DIVISOR_META_KEY,
+                    label: String(divisorToSave),
+                    enabled: false,
+                    order: 9999,
+                    groupBy: 0,
+                    dataType: "meta",
+                });
+            }
+
+            const presetConfigPayload =
+                divisorToSave !== null || derivedColumns.length > 0
+                    ? {
+                        ...(divisorToSave !== null ? { salesDivisor: divisorToSave } : {}),
+                        ...(derivedColumns.length > 0 ? { derivedColumns } : {}),
+                    }
+                    : null;
 
             if (selectedTemplateId) {
                 await SettingsService.updateReport({
@@ -495,6 +663,7 @@ const TurnoverRatioReport: React.FC = () => {
                     typeId: 1,
                     reportName: reportName.trim(),
                     columns: payloadColumns,
+                    presetConfig: presetConfigPayload,
                 });
                 toast.success("Template Updated Successfully");
             } else {
@@ -506,6 +675,7 @@ const TurnoverRatioReport: React.FC = () => {
                     abstractColumns: payloadColumns,
                     expandedColumns: payloadColumns,
                     createdBy,
+                    presetConfig: presetConfigPayload,
                 });
                 toast.success("Template Saved Successfully");
             }
@@ -629,6 +799,10 @@ const TurnoverRatioReport: React.FC = () => {
                         setReportName("");
                         setTemplateConfig(null);
                         setGroupBy([]);
+                        setSalesDivisor(null);
+                        setTempSalesDivisor("");
+                        setDerivedColumns([]);
+                        setTempDerivedColumns([]);
                         setColumns(buildColumnsFromProducts(rawItems));
                         return;
                     }
@@ -674,7 +848,7 @@ const TurnoverRatioReport: React.FC = () => {
                 }
             />
 
-            {/* ReportFilterDrawer: From Date & To Date */}
+            {/* ReportFilterDrawer: From Date, To Date, Sales Divisor & Custom Formula Column Builder */}
             <ReportFilterDrawer
                 open={drawerOpen}
                 onToggle={() =>
@@ -682,6 +856,8 @@ const TurnoverRatioReport: React.FC = () => {
                         if (!prev) {
                             setTempFromDate(fromDate);
                             setTempToDate(toDate);
+                            setTempSalesDivisor(salesDivisor ? String(salesDivisor) : "");
+                            setTempDerivedColumns(derivedColumns);
                         }
                         return !prev;
                     })
@@ -692,11 +868,61 @@ const TurnoverRatioReport: React.FC = () => {
                 onFromDateChange={setTempFromDate}
                 onToDateChange={setTempToDate}
                 onApply={() => {
+                    const parsedDivisor = Number(tempSalesDivisor);
+                    setSalesDivisor(
+                        Number.isFinite(parsedDivisor) && parsedDivisor > 0 ? parsedDivisor : null
+                    );
+                    setDerivedColumns(tempDerivedColumns);
+                    syncDerivedColumnsIntoTable(tempDerivedColumns);
                     setFromDate(tempFromDate);
                     setToDate(tempToDate);
                     setPage(1);
                     setDrawerOpen(false);
                 }}
+            >
+
+                <Button
+                    fullWidth
+                    size="small"
+                    variant="outlined"
+                    startIcon={<FunctionsIcon />}
+                    onClick={() => {
+                        setTempDerivedColumns(derivedColumns);
+                        setDrawerOpen(false);
+                        setFormulaDialogOpen(true);
+                    }}
+                    sx={{
+                        mt: 1,
+                        mb: 2,
+                        textTransform: "none",
+                        fontWeight: 700,
+                        fontSize: "0.78rem",
+                        color: "#1E3A8A",
+                        borderColor: "#1E3A8A",
+                        bgcolor: "#f8fafc",
+                        py: 0.9,
+                        "&:hover": { bgcolor: "#eff6ff", borderColor: "#1E3A8A" },
+                    }}
+                >
+                    Custom Formula Column
+                    {derivedColumns.length > 0 ? ` (${derivedColumns.length})` : ""}
+                </Button>
+            </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    syncDerivedColumnsIntoTable(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={enabledColumns.filter(
+                    (c) => c.isNumeric && !c.key.startsWith("derived__")
+                )}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={computedRows[0] || null}
             />
 
             <Box sx={{ mt: 1, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
@@ -777,10 +1003,10 @@ const TurnoverRatioReport: React.FC = () => {
                                                     align={col.key === "Status" ? "center" : col.isNumeric ? "right" : "left"}
                                                     sx={{ fontWeight: 700, color: "#1E3A8A" }}
                                                 >
-                                                    {col.isNumeric
+                                                    {col.isNumeric && col.key !== "Stock_Available_Days"
                                                         ? formatNumber(
                                                             (grandTotals as any)[col.key] ?? 0,
-                                                            col.key === "Stock_Available_Days" ? 0 : 2
+                                                            2
                                                         )
                                                         : ""}
                                                 </TableCell>
@@ -838,7 +1064,7 @@ const TurnoverRatioReport: React.FC = () => {
                                                         </TableRow>
 
                                                         {isExpanded &&
-                                                            grp.items.map((item, idx) => (
+                                                            grp.items.map((item: TurnoverRatioRow, idx: number) => (
                                                                 <TableRow key={String(item.Product_Id) + idx} hover>
                                                                     <TableCell sx={{ pl: 3, color: "#64748b" }}>
                                                                         {idx + 1}

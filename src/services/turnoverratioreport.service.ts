@@ -48,6 +48,7 @@ export interface TurnoverRatioRow extends TurnoverInventoryItem {
     M3: number;
     M9: number;
     Total_Qty: number;
+    Bal_Qty: number;
     Stock_Available_Days: number;
     Stock_Status: StockStatusInfo["stockStatus"];
     Management_Action: StockStatusInfo["managementAction"];
@@ -62,18 +63,21 @@ export const toSafeNumber = (val: unknown): number => {
 
 export const calculateStockAvailableDays = (
     item: Partial<Record<TurnoverSalesKey, number>> & { Total_Qty?: number; Bal_Qty?: number },
-    enabledSalesKeys: TurnoverSalesKey[]
+    enabledSalesKeys: TurnoverSalesKey[],
+    divisor = 30
 ): number => {
     const currentStock = toSafeNumber(item.Bal_Qty ?? item.Total_Qty);
     if (currentStock <= 0 || enabledSalesKeys.length === 0) return 0;
 
+    const effectiveDivisor = Number.isFinite(divisor) && divisor > 0 ? divisor : 30;
     const avgSales =
         enabledSalesKeys.reduce((sum, key) => sum + toSafeNumber(item[key]), 0) /
         enabledSalesKeys.length;
 
-    if (avgSales <= 0) return 0;
+    const value = avgSales / effectiveDivisor;
+    if (value <= 0) return 0;
 
-    return Math.round((currentStock / avgSales) * 30);
+    return Math.round(currentStock / value);
 };
 
 export const getStockStatusInfo = (availableDays: number): StockStatusInfo => {
@@ -120,7 +124,8 @@ export const getStockStatusInfo = (availableDays: number): StockStatusInfo => {
 
 export const buildTurnoverRatioRows = (
     items: TurnoverInventoryItem[],
-    enabledSalesKeys: TurnoverSalesKey[] = ["LM"]
+    enabledSalesKeys: TurnoverSalesKey[] = ["LM"],
+    divisor = 30
 ): TurnoverRatioRow[] => {
     if (!Array.isArray(items)) return [];
 
@@ -131,11 +136,13 @@ export const buildTurnoverRatioRows = (
         const lm = toSafeNumber(item.LM);
         const m3 = toSafeNumber(item.M3);
         const m9 = toSafeNumber(item.M9);
-        const totalQty = toSafeNumber(item.Bal_Qty ?? item.Total_Qty);
+        const totalQty = toSafeNumber(item.Total_Qty);
+        const balQty = toSafeNumber(item.Bal_Qty);
 
         const availableDays = calculateStockAvailableDays(
-            { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Total_Qty: totalQty },
-            enabledSalesKeys
+            { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Bal_Qty: balQty },
+            enabledSalesKeys,
+            divisor
         );
         const statusInfo = getStockStatusInfo(availableDays);
 
@@ -151,6 +158,7 @@ export const buildTurnoverRatioRows = (
             M3: m3,
             M9: m9,
             Total_Qty: totalQty,
+            Bal_Qty: balQty,
             Stock_Available_Days: availableDays,
             Stock_Status: statusInfo.stockStatus,
             Management_Action: statusInfo.managementAction,
@@ -160,10 +168,42 @@ export const buildTurnoverRatioRows = (
     });
 };
 
+export const mergeSalesAndStockProducts = (
+    salesItems: TurnoverInventoryItem[],
+    stockItems: TurnoverInventoryItem[]
+): TurnoverInventoryItem[] => {
+    const stockByProductId = new Map<string, number>();
+
+    if (Array.isArray(stockItems)) {
+        stockItems.forEach((st) => {
+            const pid = String(st.Product_Id ?? "").trim();
+            if (!pid) return;
+            const prev = stockByProductId.get(pid) || 0;
+            stockByProductId.set(pid, prev + toSafeNumber(st.Bal_Qty));
+        });
+    }
+
+    if (!Array.isArray(salesItems)) return [];
+
+    return salesItems.map((item) => {
+        const pid = String(item.Product_Id ?? "").trim();
+        const balQty = pid ? stockByProductId.get(pid) ?? 0 : 0;
+        return {
+            ...item,
+            Bal_Qty: Number(balQty.toFixed(2)),
+        };
+    });
+};
+
 export const TurnoverRatioReportService = {
     getSalesProducts: (params?: { Fromdate?: string; Todate?: string }) =>
         axios.get<{ success?: boolean; data?: TurnoverInventoryItem[] }>(
             `${getBaseURL()}api/reports/salesReport/products`,
+            { params }
+        ),
+    getStorageStock: (params?: { Fromdate?: string; Todate?: string }) =>
+        axios.get<{ success?: boolean; data?: TurnoverInventoryItem[] }>(
+            `${getBaseURL()}api/reports/storageStock/itemWiseMobile`,
             { params }
         ),
 };

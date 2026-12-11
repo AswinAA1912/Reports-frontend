@@ -16,25 +16,39 @@ import {
     DialogActions,
     IconButton,
     CircularProgress,
-    FormControl,
-    Select,
-    MenuItem,
+    Menu,
+    Switch,
+    Tooltip,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
-import PrintIcon from "@mui/icons-material/Print";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
+import SettingsIcon from "@mui/icons-material/Settings";
+import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
+import {
+    SortableContext,
+    useSortable,
+    verticalListSortingStrategy,
+    arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import dayjs from "dayjs";
 import PageHeader, { ToggleMode } from "../../Layout/PageHeader";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import CommonPagination from "../../Components/CommonPagination";
+import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import { exportToPDF } from "../../utils/exportToPDF";
 import { exportToExcel } from "../../utils/exportToExcel";
 import {
     ConversionReportService,
-    ConversionAbstractData,
     ConversionExpandedRow,
     ConversionStaffAndAssetData,
+    ProductionDetailedDatasets,
+    buildConversionReportData,
+    buildConversionStaffAndAsset,
 } from "../../services/conversionReport.service";
 
 const formatVal = (val: number | string | undefined | null): string => {
@@ -43,26 +57,170 @@ const formatVal = (val: number | string | undefined | null): string => {
     return String(val);
 };
 
+interface ConversionExpandedColumn {
+    key: string;
+    label: string;
+    width: string;
+    minWidth: number;
+    align: "left" | "center" | "right";
+    enabled: boolean;
+    order: number;
+}
+
+const INITIAL_EXPANDED_COLUMNS: ConversionExpandedColumn[] = [
+    { key: "sno", label: "Sno", width: "4%", minWidth: 64, align: "left", enabled: true, order: 0 },
+    { key: "date", label: "Date", width: "6.5%", minWidth: 92, align: "left", enabled: true, order: 1 },
+    { key: "vchNo", label: "Vch.No", width: "9%", minWidth: 120, align: "left", enabled: true, order: 2 },
+    { key: "voucher", label: "Voucher", width: "7%", minWidth: 100, align: "left", enabled: true, order: 3 },
+    { key: "consumption", label: "Consumption", width: "10%", minWidth: 130, align: "left", enabled: true, order: 4 },
+    { key: "from", label: "From", width: "6%", minWidth: 100, align: "left", enabled: true, order: 5 },
+    { key: "cTonnage", label: "C.Tonnage", width: "5%", minWidth: 85, align: "right", enabled: true, order: 6 },
+    { key: "productions", label: "Productions", width: "10%", minWidth: 130, align: "left", enabled: true, order: 7 },
+    { key: "to", label: "To", width: "6%", minWidth: 100, align: "left", enabled: true, order: 8 },
+    { key: "pTonnage", label: "P.Tonnage", width: "5%", minWidth: 85, align: "right", enabled: true, order: 9 },
+    { key: "conversionWastage", label: "Conversion (Wastage)", width: "6%", minWidth: 100, align: "right", enabled: true, order: 10 },
+    { key: "diff", label: "Diff", width: "3.5%", minWidth: 70, align: "right", enabled: true, order: 11 },
+    { key: "diffPercent", label: "Diff (%)", width: "4%", minWidth: 74, align: "right", enabled: true, order: 12 },
+    { key: "narration", label: "Narration", width: "4%", minWidth: 110, align: "left", enabled: true, order: 13 },
+    { key: "staffInvolved", label: "Staff Involved", width: "6%", minWidth: 120, align: "left", enabled: true, order: 14 },
+    { key: "staffManHours", label: "Staff MAN HOURS", width: "4%", minWidth: 95, align: "center", enabled: true, order: 15 },
+    { key: "assetsDurations", label: "Assets Durations", width: "4%", minWidth: 95, align: "center", enabled: true, order: 16 },
+];
+
+const SKIPPED_DYNAMIC_KEYS = new Set([
+    "id",
+    "sno",
+    "date",
+    "vchNo",
+    "voucher",
+    "consumption",
+    "from",
+    "cTonnage",
+    "productions",
+    "to",
+    "pTonnage",
+    "conversionWastage",
+    "diff",
+    "diffPercent",
+    "narration",
+    "staffInvolved",
+    "staffManHours",
+    "assetsDurations",
+    "items",
+    "rawGeneral",
+    "rawStaff",
+    "durationMinutes",
+    "startTime",
+    "endTime",
+    "totalCost",
+]);
+
+const generateConversionExpandedColumns = (
+    datasets: ProductionDetailedDatasets
+): ConversionExpandedColumn[] => {
+    const existingKeys = new Set(INITIAL_EXPANDED_COLUMNS.map((c) => c.key));
+    const extraCols: ConversionExpandedColumn[] = [];
+    let order = INITIAL_EXPANDED_COLUMNS.length;
+
+    const collectKeys = (list: Record<string, any>[]) => {
+        list.forEach((item) => {
+            Object.keys(item || {}).forEach((key) => {
+                if (existingKeys.has(key) || SKIPPED_DYNAMIC_KEYS.has(key)) return;
+                existingKeys.add(key);
+                extraCols.push({
+                    key,
+                    label: key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+                    width: "8%",
+                    minWidth: 120,
+                    align: "left",
+                    enabled: false,
+                    order: order++,
+                });
+            });
+        });
+    };
+
+    collectKeys(datasets.Generalinfo || []);
+    collectKeys(datasets.Sourceinfo || []);
+    collectKeys(datasets.Destinationinfo || []);
+    collectKeys(datasets.StaffInfo || []);
+
+    return [...INITIAL_EXPANDED_COLUMNS, ...extraCols];
+};
+
+const SortableColumnItem: React.FC<{
+    col: ConversionExpandedColumn;
+    onToggle: (key: string) => void;
+}> = ({ col, onToggle }) => {
+    const { attributes, listeners, setNodeRef, transform, transition } = useSortable({
+        id: col.key,
+    });
+
+    return (
+        <Box
+            ref={setNodeRef}
+            style={{
+                transform: CSS.Transform.toString(transform),
+                transition,
+            }}
+            sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                py: 0.35,
+                px: 0.5,
+                borderRadius: 1,
+                "&:hover": { bgcolor: "#f8fafc" },
+            }}
+        >
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
+                <IconButton size="small" {...attributes} {...listeners} sx={{ cursor: "grab", p: 0.25 }}>
+                    <DragIndicatorIcon sx={{ fontSize: 16, color: "#64748b" }} />
+                </IconButton>
+                <Typography fontSize="0.76rem" noWrap>
+                    {col.label}
+                </Typography>
+            </Box>
+            <Switch size="small" checked={col.enabled} onChange={() => onToggle(col.key)} />
+        </Box>
+    );
+};
+
 const ConversionReport: React.FC = () => {
     const today = dayjs().format("YYYY-MM-DD");
-    const currentMonthStart = dayjs().startOf("month").format("YYYY-MM-DD");
 
     // Toggle Mode: Abstract or Expanded
     const [toggleMode, setToggleMode] = useState<ToggleMode>("Abstract");
 
     // Filter Drawer States
     const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
-    const [fromDate, setFromDate] = useState<string>(currentMonthStart);
+    const [fromDate, setFromDate] = useState<string>(today);
     const [toDate, setToDate] = useState<string>(today);
-    const [tempFromDate, setTempFromDate] = useState<string>(currentMonthStart);
+    const [tempFromDate, setTempFromDate] = useState<string>(today);
     const [tempToDate, setTempToDate] = useState<string>(today);
     const [selectedVoucher, setSelectedVoucher] = useState<string>("All");
     const [tempVoucher, setTempVoucher] = useState<string>("All");
 
     // Data States
     const [loading, setLoading] = useState<boolean>(false);
-    const [abstractData, setAbstractData] = useState<ConversionAbstractData | null>(null);
-    const [expandedRows, setExpandedRows] = useState<ConversionExpandedRow[]>([]);
+    const [datasets, setDatasets] = useState<ProductionDetailedDatasets>({
+        Generalinfo: [],
+        Sourceinfo: [],
+        Destinationinfo: [],
+        StaffInfo: [],
+    });
+
+    // Column Settings, Header Filter & Pagination States (Expanded View)
+    const [expandedColumns, setExpandedColumns] = useState<ConversionExpandedColumn[]>(
+        INITIAL_EXPANDED_COLUMNS
+    );
+    const [settingsAnchor, setSettingsAnchor] = useState<null | HTMLElement>(null);
+    const [columnFilters, setColumnFilters] = useState<Record<string, string[] | undefined>>({});
+    const [filterAnchor, setFilterAnchor] = useState<null | HTMLElement>(null);
+    const [activeFilterCol, setActiveFilterCol] = useState<ConversionExpandedColumn | null>(null);
+    const [page, setPage] = useState<number>(1);
+    const [rowsPerPage, setRowsPerPage] = useState<number>(100);
+    const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
     // Row Item Expansion State (toggled via S.No arrow)
     const [expandedEntryIds, setExpandedEntryIds] = useState<Record<string, boolean>>({});
@@ -76,23 +234,19 @@ const ConversionReport: React.FC = () => {
     const loadReportData = async () => {
         setLoading(true);
         try {
-            if (toggleMode === "Abstract") {
-                const abs = await ConversionReportService.getConversionAbstract({
-                    Fromdate: fromDate,
-                    Todate: toDate,
-                    Voucher: selectedVoucher,
-                });
-                setAbstractData(abs);
-            } else {
-                const exp = await ConversionReportService.getConversionExpanded({
-                    Fromdate: fromDate,
-                    Todate: toDate,
-                    Voucher: selectedVoucher,
-                });
-                setExpandedRows(exp);
-            }
+            const resData = await ConversionReportService.getProductionDetailedReport({
+                Fromdate: fromDate,
+                Todate: toDate,
+            });
+            setDatasets(resData);
         } catch (err) {
             console.error("Failed to load conversion report data:", err);
+            setDatasets({
+                Generalinfo: [],
+                Sourceinfo: [],
+                Destinationinfo: [],
+                StaffInfo: [],
+            });
         } finally {
             setLoading(false);
         }
@@ -100,7 +254,74 @@ const ConversionReport: React.FC = () => {
 
     useEffect(() => {
         loadReportData();
-    }, [toggleMode, fromDate, toDate, selectedVoucher]);
+    }, [fromDate, toDate]);
+
+    const { abstractData, expandedRows } = React.useMemo(
+        () => buildConversionReportData(datasets, selectedVoucher),
+        [datasets, selectedVoucher]
+    );
+
+    useEffect(() => {
+        const generated = generateConversionExpandedColumns(datasets);
+        setExpandedColumns((prev) => {
+            const prevMap = new Map(prev.map((c) => [c.key, c]));
+            return generated.map((col, idx) => {
+                const existing = prevMap.get(col.key);
+                return existing
+                    ? { ...col, enabled: existing.enabled, order: existing.order }
+                    : { ...col, order: idx };
+            });
+        });
+    }, [datasets]);
+
+    const enabledExpandedColumns = React.useMemo(
+        () => [...expandedColumns].filter((c) => c.enabled).sort((a, b) => a.order - b.order),
+        [expandedColumns]
+    );
+
+    const filteredExpandedRows = React.useMemo(() => {
+        const activeEntries = Object.entries(columnFilters).filter(
+            ([, selected]) => selected !== undefined
+        );
+        if (activeEntries.length === 0) return expandedRows;
+        return expandedRows.filter((row) =>
+            activeEntries.every(([key, selected]) => {
+                const rawVal = (row as any)[key];
+                const strVal = rawVal !== undefined && rawVal !== null ? String(rawVal) : "";
+                return selected!.includes(strVal);
+            })
+        );
+    }, [expandedRows, columnFilters]);
+
+    const uniqueValuesForHeader = React.useMemo(() => {
+        if (!activeFilterCol) return [];
+        const vals = new Set<string>();
+        expandedRows.forEach((row) => {
+            const rawVal = (row as any)[activeFilterCol.key];
+            if (rawVal !== undefined && rawVal !== null && String(rawVal) !== "") {
+                vals.add(String(rawVal));
+            }
+        });
+        return Array.from(vals).sort();
+    }, [activeFilterCol, expandedRows]);
+
+    const paginatedExpandedRows = React.useMemo(() => {
+        const start = (page - 1) * rowsPerPage;
+        return filteredExpandedRows.slice(start, start + rowsPerPage);
+    }, [filteredExpandedRows, page, rowsPerPage]);
+
+    useEffect(() => {
+        setPage(1);
+    }, [filteredExpandedRows.length]);
+
+    const handleHeaderFilterClick = (
+        e: React.MouseEvent<HTMLElement>,
+        col: ConversionExpandedColumn
+    ) => {
+        if (col.key === "sno") return;
+        setActiveFilterCol(col);
+        setFilterAnchor(e.currentTarget);
+    };
 
     const handleToggleExpandEntry = (
         e: React.MouseEvent,
@@ -113,20 +334,11 @@ const ConversionReport: React.FC = () => {
         }));
     };
 
-    const handleRowClick = async (row: ConversionExpandedRow) => {
+    const handleRowClick = (row: ConversionExpandedRow) => {
         setSelectedEntry(row);
+        setPopupLoading(false);
+        setStaffData(buildConversionStaffAndAsset(row));
         setDialogOpen(true);
-        setPopupLoading(true);
-        try {
-            const details = await ConversionReportService.getConversionStaffAndAssetDetails(
-                row.id
-            );
-            setStaffData(details);
-        } catch (err) {
-            console.error("Failed to load staff info details:", err);
-        } finally {
-            setPopupLoading(false);
-        }
     };
 
     const handleApplyFilters = () => {
@@ -178,7 +390,7 @@ const ConversionReport: React.FC = () => {
                 "Assets Durations",
             ];
             const data: any[][] = [];
-            expandedRows.forEach((row) => {
+            filteredExpandedRows.forEach((row) => {
                 data.push([
                     row.sno,
                     row.date,
@@ -247,7 +459,7 @@ const ConversionReport: React.FC = () => {
                 "Diff",
                 "Diff (%)",
             ];
-            const data = expandedRows.map((r) => [
+            const data = filteredExpandedRows.map((r) => [
                 r.sno,
                 r.date,
                 r.vchNo,
@@ -284,6 +496,24 @@ const ConversionReport: React.FC = () => {
                 parentReportName="CONVERSION REPORT"
                 onExportExcel={handleExportExcel}
                 onExportPDF={handleExportPDF}
+                settingsSlot={
+                    toggleMode === "Expanded" ? (
+                        <Tooltip title="Column Settings">
+                            <IconButton
+                                size="small"
+                                onClick={(e) => setSettingsAnchor(e.currentTarget)}
+                                sx={{
+                                    height: 24,
+                                    width: 24,
+                                    backgroundColor: "#fff",
+                                    borderRadius: 0.5,
+                                }}
+                            >
+                                <SettingsIcon fontSize="small" />
+                            </IconButton>
+                        </Tooltip>
+                    ) : null
+                }
             />
 
             {/* Filter Drawer */}
@@ -306,29 +536,6 @@ const ConversionReport: React.FC = () => {
                 onToDateChange={setTempToDate}
                 onApply={handleApplyFilters}
             >
-                <Box sx={{ mt: 2 }}>
-                    <Typography
-                        sx={{
-                            fontWeight: 700,
-                            color: themeNavy,
-                            fontSize: "0.85rem",
-                            mb: 0.8,
-                        }}
-                    >
-                        Voucher Filter
-                    </Typography>
-                    <FormControl size="small" fullWidth>
-                        <Select
-                            value={tempVoucher}
-                            onChange={(e) => setTempVoucher(e.target.value)}
-                            sx={{ bgcolor: "#fff", fontSize: "0.82rem" }}
-                        >
-                            <MenuItem value="All">All</MenuItem>
-                            <MenuItem value="ON_G.ADJ - SJ">ON_G.ADJ - SJ</MenuItem>
-                            <MenuItem value="ON_M.ADJ - SJ">ON_M.ADJ - SJ</MenuItem>
-                        </Select>
-                    </FormControl>
-                </Box>
             </ReportFilterDrawer>
 
             {/* Main Content Area */}
@@ -375,7 +582,25 @@ const ConversionReport: React.FC = () => {
                                 boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
                             }}
                         >
-                            <Table size="small">
+                            <Table
+                                size="small"
+                                sx={{
+                                    "& thead th": {
+                                        borderRight: "1px solid rgba(255, 255, 255, 0.22)",
+                                        borderBottom: "1px solid rgba(255, 255, 255, 0.25)",
+                                    },
+                                    "& thead th:last-of-type": {
+                                        borderRight: "none",
+                                    },
+                                    "& tbody td": {
+                                        borderRight: "1px solid #e2e8f0",
+                                        borderBottom: "1px solid #cbd5e1",
+                                    },
+                                    "& tbody td:last-of-type": {
+                                        borderRight: "none",
+                                    },
+                                }}
+                            >
                                 <TableHead>
                                     <TableRow sx={{ bgcolor: themeNavy }}>
                                         <TableCell
@@ -420,41 +645,53 @@ const ConversionReport: React.FC = () => {
                                     </TableRow>
                                 </TableHead>
                                 <TableBody>
-                                    {(abstractData?.tonnageSummary || []).map((row, idx) => (
-                                        <TableRow
-                                            key={row.category}
-                                            sx={{
-                                                bgcolor: idx % 2 === 0 ? "#ffffff" : "#f8fafc",
-                                            }}
-                                        >
+                                    {(abstractData?.tonnageSummary || []).length === 0 ? (
+                                        <TableRow>
                                             <TableCell
-                                                sx={{
-                                                    fontWeight: 600,
-                                                    fontSize: "0.84rem",
-                                                }}
+                                                colSpan={4}
+                                                align="center"
+                                                sx={{ py: 2, color: "#64748b", fontSize: "0.84rem" }}
                                             >
-                                                {row.category}
-                                            </TableCell>
-                                            <TableCell
-                                                align="right"
-                                                sx={{ fontSize: "0.84rem", fontWeight: 500 }}
-                                            >
-                                                {formatVal(row.input)}
-                                            </TableCell>
-                                            <TableCell
-                                                align="right"
-                                                sx={{ fontSize: "0.84rem", fontWeight: 500 }}
-                                            >
-                                                {formatVal(row.output)}
-                                            </TableCell>
-                                            <TableCell
-                                                align="right"
-                                                sx={{ fontSize: "0.84rem", fontWeight: 600 }}
-                                            >
-                                                {formatVal(row.wastage)}
+                                                No voucher type data available
                                             </TableCell>
                                         </TableRow>
-                                    ))}
+                                    ) : (
+                                        (abstractData?.tonnageSummary || []).map((row, idx) => (
+                                            <TableRow
+                                                key={row.category}
+                                                sx={{
+                                                    bgcolor: idx % 2 === 0 ? "#ffffff" : "#f8fafc",
+                                                }}
+                                            >
+                                                <TableCell
+                                                    sx={{
+                                                        fontWeight: 600,
+                                                        fontSize: "0.84rem",
+                                                    }}
+                                                >
+                                                    {row.category}
+                                                </TableCell>
+                                                <TableCell
+                                                    align="right"
+                                                    sx={{ fontSize: "0.84rem", fontWeight: 500 }}
+                                                >
+                                                    {formatVal(row.input)}
+                                                </TableCell>
+                                                <TableCell
+                                                    align="right"
+                                                    sx={{ fontSize: "0.84rem", fontWeight: 500 }}
+                                                >
+                                                    {formatVal(row.output)}
+                                                </TableCell>
+                                                <TableCell
+                                                    align="right"
+                                                    sx={{ fontSize: "0.84rem", fontWeight: 600 }}
+                                                >
+                                                    {formatVal(row.wastage)}
+                                                </TableCell>
+                                            </TableRow>
+                                        ))
+                                    )}
                                 </TableBody>
                             </Table>
                         </Paper>
@@ -540,15 +777,13 @@ const ConversionReport: React.FC = () => {
                                         <TableCell
                                             sx={{
                                                 fontSize: "0.84rem",
-                                                color: "#b91c1c",
-                                                fontWeight: 600,
+
                                             }}
                                         >
                                             Total Durations (Sum or Avg)
                                         </TableCell>
                                         <TableCell
                                             align="right"
-                                            sx={{ color: "#b91c1c", fontWeight: 600 }}
                                         >
                                             {abstractData?.overview.totalDurations ?? "-"}
                                         </TableCell>
@@ -583,265 +818,396 @@ const ConversionReport: React.FC = () => {
                     </Box>
                 ) : (
                     /* ================= 2. EXPANDED VIEW (PRODUCTIONS - Image 2) ================= */
-                    <TableContainer
-                        component={Paper}
-                        sx={{
-                            flex: 1,
-                            minHeight: 0,
-                            border: borderStyle,
-                            borderRadius: 1.5,
-                            overflowY: "auto",
-                            overflowX: "hidden",
-                            width: "100%",
-                        }}
-                    >
-                        <Table
-                            size="small"
-                            stickyHeader
+                    <Box sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+                        <TableContainer
+                            component={Paper}
                             sx={{
+                                flex: 1,
+                                minHeight: 0,
+                                border: "1px solid #cbd5e1",
+                                borderRadius: 1.5,
+                                overflow: "auto",
                                 width: "100%",
-                                tableLayout: "fixed",
-                                "& th, & td": {
-                                    px: 0.6,
-                                    boxSizing: "border-box",
-                                },
+                                boxShadow: "0 1px 3px rgba(15, 23, 42, 0.08)",
                             }}
                         >
-                            <TableHead>
-                                <TableRow>
-                                    <TableCell
-                                        colSpan={17}
-                                        sx={{
-                                            bgcolor: themeNavy,
-                                            color: "#fff",
-                                            fontWeight: 700,
-                                            textAlign: "center",
-                                            py: 0.8,
-                                            fontSize: "0.88rem",
-                                        }}
-                                    >
-                                        PRODUCTIONS ({expandedRows.length} Entries)
-                                    </TableCell>
-                                </TableRow>
-                                <TableRow>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", py: 0.7, width: "4%" }}>
-                                        Sno
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "6.5%" }}>
-                                        Date
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "9%" }}>
-                                        Vch.No
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "7%" }}>
-                                        Voucher
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "10%" }}>
-                                        Consumption
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "6%" }}>
-                                        From
-                                    </TableCell>
-                                    <TableCell align="right" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "5%" }}>
-                                        C.Tonnage
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "10%" }}>
-                                        Productions
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "6%" }}>
-                                        To
-                                    </TableCell>
-                                    <TableCell align="right" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "5%" }}>
-                                        P.Tonnage
-                                    </TableCell>
-                                    <TableCell align="right" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "6%", lineHeight: 1.2 }}>
-                                        Conversion (Wastage)
-                                    </TableCell>
-                                    <TableCell align="right" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "3.5%" }}>
-                                        Diff
-                                    </TableCell>
-                                    <TableCell align="right" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "4%" }}>
-                                        Diff (%)
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "4%" }}>
-                                        Narration
-                                    </TableCell>
-                                    <TableCell sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "6%", lineHeight: 1.2 }}>
-                                        Staff Involved
-                                    </TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "4%", lineHeight: 1.2 }}>
-                                        Staff MAN HOURS
-                                    </TableCell>
-                                    <TableCell align="center" sx={{ bgcolor: themeNavy, color: "#fff", fontWeight: 700, fontSize: "0.7rem", width: "4%", lineHeight: 1.2 }}>
-                                        Assets Durations
-                                    </TableCell>
-                                </TableRow>
-                            </TableHead>
-
-                            <TableBody>
-                                {expandedRows.map((row, idx) => {
-                                    const isRowExpanded = Boolean(expandedEntryIds[row.id]);
-                                    return (
-                                        <React.Fragment key={row.id}>
-                                            {/* Parent Conversion Entry Row (Clean standard styling, not orange) */}
-                                            <TableRow
-                                                hover
-                                                onClick={() => handleRowClick(row)}
-                                                sx={{
-                                                    cursor: "pointer",
-                                                    bgcolor: isRowExpanded
-                                                        ? "#eff6ff"
-                                                        : idx % 2 === 0
-                                                            ? "#ffffff"
-                                                            : "#f8fafc",
-                                                    "&:hover": { bgcolor: "#eff6ff" },
-                                                }}
-                                            >
+                            <Table
+                                size="small"
+                                stickyHeader
+                                sx={{
+                                    width: "100%",
+                                    minWidth: "max-content",
+                                    tableLayout: "auto",
+                                    borderCollapse: "separate",
+                                    borderSpacing: 0,
+                                    "& th, & td": {
+                                        px: 1.25,
+                                        boxSizing: "border-box",
+                                    },
+                                    "& thead th": {
+                                        borderRight: "1px solid rgba(255, 255, 255, 0.22)",
+                                        borderBottom: "1px solid rgba(255, 255, 255, 0.25)",
+                                    },
+                                    "& thead th:last-of-type": {
+                                        borderRight: "none",
+                                    },
+                                    "& tbody td": {
+                                        borderRight: "1px solid #e2e8f0",
+                                        borderBottom: "1px solid #cbd5e1",
+                                    },
+                                    "& tbody td:last-of-type": {
+                                        borderRight: "none",
+                                    },
+                                }}
+                            >
+                                <TableHead>
+                                    <TableRow>
+                                        <TableCell
+                                            colSpan={enabledExpandedColumns.length}
+                                            sx={{
+                                                bgcolor: themeNavy,
+                                                color: "#fff",
+                                                fontWeight: 700,
+                                                textAlign: "center",
+                                                py: 0.9,
+                                                fontSize: "0.88rem",
+                                                letterSpacing: "0.02em",
+                                            }}
+                                        >
+                                            PRODUCTIONS ({filteredExpandedRows.length} Entries)
+                                        </TableCell>
+                                    </TableRow>
+                                    <TableRow>
+                                        {enabledExpandedColumns.map((col) => {
+                                            const isFilterable = col.key !== "sno";
+                                            const isFilterActive = columnFilters[col.key] !== undefined;
+                                            return (
                                                 <TableCell
+                                                    key={col.key}
+                                                    align={col.align}
+                                                    onClick={
+                                                        isFilterable
+                                                            ? (e) => handleHeaderFilterClick(e, col)
+                                                            : undefined
+                                                    }
                                                     sx={{
-                                                        fontSize: "0.76rem",
-                                                        fontWeight: 600,
+                                                        bgcolor: themeNavy,
+                                                        color: "#fff",
+                                                        fontWeight: 700,
+                                                        fontSize: "0.74rem",
+                                                        py: 0.85,
+                                                        minWidth: col.minWidth,
                                                         whiteSpace: "nowrap",
-                                                        py: 0.6,
+                                                        lineHeight: 1.25,
+                                                        cursor: isFilterable ? "pointer" : "default",
+                                                        userSelect: "none",
+                                                        "&:hover": isFilterable
+                                                            ? { bgcolor: "#1e40af" }
+                                                            : undefined,
                                                     }}
                                                 >
                                                     <Box
                                                         sx={{
                                                             display: "inline-flex",
                                                             alignItems: "center",
-                                                            gap: 0.25,
+                                                            gap: 0.4,
                                                         }}
                                                     >
-                                                        <IconButton
-                                                            size="small"
-                                                            aria-label={`Expand row ${row.sno}`}
-                                                            onClick={(e) =>
-                                                                handleToggleExpandEntry(e, row.id)
-                                                            }
-                                                            sx={{ p: 0.25 }}
-                                                        >
-                                                            {isRowExpanded ? (
-                                                                <ExpandMoreIcon fontSize="small" />
-                                                            ) : (
-                                                                <ChevronRightIcon fontSize="small" />
-                                                            )}
-                                                        </IconButton>
-                                                        <span>{row.sno}</span>
+                                                        <span>{col.label}</span>
+                                                        {isFilterable && isFilterActive && (
+                                                            <FilterAltIcon
+                                                                sx={{
+                                                                    fontSize: 13,
+                                                                    color: "#fde047",
+                                                                }}
+                                                            />
+                                                        )}
                                                     </Box>
                                                 </TableCell>
-                                                <TableCell sx={{ fontSize: "0.72rem", wordBreak: "break-word" }}>
-                                                    {row.date}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: "0.72rem", fontWeight: 600, wordBreak: "break-word" }}>
-                                                    {row.vchNo}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: "0.72rem", wordBreak: "break-word" }}>
-                                                    {row.voucher}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: "0.76rem" }}>
-                                                    {row.consumption}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: "0.76rem" }}>
-                                                    {row.from}
-                                                </TableCell>
-                                                <TableCell align="right" sx={{ fontSize: "0.76rem", fontWeight: 700, color: themeNavy }}>
-                                                    {row.cTonnage}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: "0.76rem" }}>
-                                                    {row.productions}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: "0.76rem" }}>
-                                                    {row.to}
-                                                </TableCell>
-                                                <TableCell align="right" sx={{ fontSize: "0.76rem", fontWeight: 700, color: themeNavy }}>
-                                                    {row.pTonnage}
-                                                </TableCell>
-                                                <TableCell align="right" sx={{ fontSize: "0.76rem" }}>
-                                                    {row.conversionWastage}
-                                                </TableCell>
-                                                <TableCell
-                                                    align="right"
-                                                    sx={{
-                                                        fontSize: "0.76rem",
-                                                        fontWeight: 700,
-                                                        color:
-                                                            row.diff < 0
-                                                                ? "#dc2626"
-                                                                : row.diff > 0
-                                                                    ? "#15803d"
-                                                                    : "#0f172a",
-                                                    }}
-                                                >
-                                                    {row.diff}
-                                                </TableCell>
-                                                <TableCell
-                                                    align="right"
-                                                    sx={{
-                                                        fontSize: "0.76rem",
-                                                        fontWeight: 600,
-                                                        color: row.diffPercent < 0 ? "#dc2626" : "#0f172a",
-                                                    }}
-                                                >
-                                                    {row.diffPercent}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: "0.76rem" }}>
-                                                    {row.narration}
-                                                </TableCell>
-                                                <TableCell sx={{ fontSize: "0.76rem" }}>
-                                                    {row.staffInvolved}
-                                                </TableCell>
-                                                <TableCell align="center" sx={{ fontSize: "0.76rem" }}>
-                                                    {row.staffManHours}
-                                                </TableCell>
-                                                <TableCell align="center" sx={{ fontSize: "0.76rem" }}>
-                                                    {row.assetsDurations}
-                                                </TableCell>
-                                            </TableRow>
+                                            );
+                                        })}
+                                    </TableRow>
+                                </TableHead>
 
-                                            {/* Expanded Sub-Items under this entry */}
-                                            {isRowExpanded &&
-                                                row.items.map((item, itemIdx) => (
-                                                    <TableRow
-                                                        key={`${row.id}-item-${itemIdx}`}
-                                                        onClick={() => handleRowClick(row)}
-                                                        sx={{
-                                                            cursor: "pointer",
-                                                            bgcolor: "#f1f5f9",
-                                                            "&:hover": { bgcolor: "#e2e8f0" },
-                                                        }}
-                                                    >
-                                                        <TableCell colSpan={4} sx={{ py: 0.45 }} />
-                                                        <TableCell sx={{ fontSize: "0.74rem", py: 0.45 }}>
-                                                            {item.consumption || ""}
-                                                        </TableCell>
-                                                        <TableCell sx={{ fontSize: "0.74rem", py: 0.45 }}>
-                                                            {item.from || ""}
-                                                        </TableCell>
-                                                        <TableCell align="right" sx={{ fontSize: "0.74rem", py: 0.45 }}>
-                                                            {item.cTonnage !== undefined ? item.cTonnage : ""}
-                                                        </TableCell>
-                                                        <TableCell sx={{ fontSize: "0.74rem", py: 0.45 }}>
-                                                            {item.productions || ""}
-                                                        </TableCell>
-                                                        <TableCell sx={{ fontSize: "0.74rem", py: 0.45 }}>
-                                                            {item.to || ""}
-                                                        </TableCell>
-                                                        <TableCell align="right" sx={{ fontSize: "0.74rem", py: 0.45 }}>
-                                                            {item.pTonnage !== undefined ? item.pTonnage : ""}
-                                                        </TableCell>
-                                                        <TableCell colSpan={4} sx={{ py: 0.45 }} />
-                                                        <TableCell sx={{ fontSize: "0.74rem", fontWeight: 600, py: 0.45 }}>
-                                                            {item.staffInvolved || ""}
-                                                        </TableCell>
-                                                        <TableCell colSpan={2} sx={{ py: 0.45 }} />
-                                                    </TableRow>
-                                                ))}
-                                        </React.Fragment>
-                                    );
-                                })}
-                            </TableBody>
-                        </Table>
-                    </TableContainer>
+                                <TableBody>
+                                    {paginatedExpandedRows.map((row, idx) => {
+                                        const isRowExpanded = Boolean(expandedEntryIds[row.id]);
+                                        const displaySno = (page - 1) * rowsPerPage + idx + 1;
+                                        return (
+                                            <React.Fragment key={row.id}>
+                                                <TableRow
+                                                    hover
+                                                    onClick={() => handleRowClick(row)}
+                                                    sx={{
+                                                        cursor: "pointer",
+                                                        bgcolor: isRowExpanded
+                                                            ? "#eff6ff"
+                                                            : idx % 2 === 0
+                                                                ? "#ffffff"
+                                                                : "#f8fafc",
+                                                        "&:hover": { bgcolor: "#eff6ff" },
+                                                    }}
+                                                >
+                                                    {enabledExpandedColumns.map((col) => {
+                                                        if (col.key === "sno") {
+                                                            return (
+                                                                <TableCell
+                                                                    key={col.key}
+                                                                    sx={{
+                                                                        fontSize: "0.76rem",
+                                                                        fontWeight: 600,
+                                                                        whiteSpace: "nowrap",
+                                                                        py: 0.8,
+                                                                    }}
+                                                                >
+                                                                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}>
+                                                                        <IconButton
+                                                                            size="small"
+                                                                            aria-label={`Expand row ${displaySno}`}
+                                                                            onClick={(e) => handleToggleExpandEntry(e, row.id)}
+                                                                            sx={{ p: 0.25 }}
+                                                                        >
+                                                                            {isRowExpanded ? (
+                                                                                <ExpandMoreIcon fontSize="small" />
+                                                                            ) : (
+                                                                                <ChevronRightIcon fontSize="small" />
+                                                                            )}
+                                                                        </IconButton>
+                                                                        <span>{displaySno}</span>
+                                                                    </Box>
+                                                                </TableCell>
+                                                            );
+                                                        }
+                                                        if (col.key === "diff") {
+                                                            return (
+                                                                <TableCell
+                                                                    key={col.key}
+                                                                    align="right"
+                                                                    sx={{
+                                                                        fontSize: "0.76rem",
+                                                                        fontWeight: 700,
+                                                                        py: 0.8,
+                                                                        whiteSpace: "nowrap",
+                                                                        color:
+                                                                            row.diff < 0
+                                                                                ? "#dc2626"
+                                                                                : row.diff > 0
+                                                                                    ? "#15803d"
+                                                                                    : "#0f172a",
+                                                                    }}
+                                                                >
+                                                                    {row.diff}
+                                                                </TableCell>
+                                                            );
+                                                        }
+                                                        if (col.key === "diffPercent") {
+                                                            return (
+                                                                <TableCell
+                                                                    key={col.key}
+                                                                    align="right"
+                                                                    sx={{
+                                                                        fontSize: "0.76rem",
+                                                                        fontWeight: 600,
+                                                                        py: 0.8,
+                                                                        whiteSpace: "nowrap",
+                                                                        color: row.diffPercent < 0 ? "#dc2626" : "#0f172a",
+                                                                    }}
+                                                                >
+                                                                    {row.diffPercent}
+                                                                </TableCell>
+                                                            );
+                                                        }
+                                                        const rawVal = (row as any)[col.key];
+                                                        const isLongText =
+                                                            col.key === "narration" ||
+                                                            col.key === "consumption" ||
+                                                            col.key === "productions" ||
+                                                            col.key === "staffInvolved";
+                                                        return (
+                                                            <TableCell
+                                                                key={col.key}
+                                                                align={col.align}
+                                                                sx={{
+                                                                    fontSize: "0.75rem",
+                                                                    py: 0.8,
+                                                                    fontWeight:
+                                                                        col.key === "vchNo" ||
+                                                                            col.key === "cTonnage" ||
+                                                                            col.key === "pTonnage"
+                                                                            ? 700
+                                                                            : 400,
+                                                                    color:
+                                                                        col.key === "cTonnage" || col.key === "pTonnage"
+                                                                            ? themeNavy
+                                                                            : undefined,
+                                                                    whiteSpace: isLongText ? "normal" : "nowrap",
+                                                                    maxWidth: isLongText ? 260 : undefined,
+                                                                    wordBreak: isLongText ? "break-word" : undefined,
+                                                                }}
+                                                            >
+                                                                {rawVal !== undefined && rawVal !== null && String(rawVal) !== ""
+                                                                    ? String(rawVal)
+                                                                    : ""}
+                                                            </TableCell>
+                                                        );
+                                                    })}
+                                                </TableRow>
+
+                                                {isRowExpanded &&
+                                                    row.items.map((item, itemIdx) => (
+                                                        <TableRow
+                                                            key={`${row.id}-item-${itemIdx}`}
+                                                            onClick={() => handleRowClick(row)}
+                                                            sx={{
+                                                                cursor: "pointer",
+                                                                bgcolor: "#f1f5f9",
+                                                                "&:hover": { bgcolor: "#e2e8f0" },
+                                                            }}
+                                                        >
+                                                            {enabledExpandedColumns.map((col) => {
+                                                                const itemVal = (item as any)[col.key];
+                                                                return (
+                                                                    <TableCell
+                                                                        key={col.key}
+                                                                        align={col.align}
+                                                                        sx={{
+                                                                            fontSize: "0.74rem",
+                                                                            fontWeight: col.key === "staffInvolved" ? 600 : 400,
+                                                                            py: 0.6,
+                                                                        }}
+                                                                    >
+                                                                        {itemVal !== undefined && itemVal !== null ? String(itemVal) : ""}
+                                                                    </TableCell>
+                                                                );
+                                                            })}
+                                                        </TableRow>
+                                                    ))}
+                                            </React.Fragment>
+                                        );
+                                    })}
+                                </TableBody>
+                            </Table>
+                        </TableContainer>
+
+                        <CommonPagination
+                            totalRows={filteredExpandedRows.length}
+                            page={page}
+                            rowsPerPage={rowsPerPage}
+                            onPageChange={setPage}
+                            onRowsPerPageChange={(rows) => {
+                                setRowsPerPage(rows);
+                                setPage(1);
+                            }}
+                        />
+
+                        <HeaderFilterMenu
+                            anchorEl={filterAnchor}
+                            open={Boolean(filterAnchor) && Boolean(activeFilterCol)}
+                            onClose={() => {
+                                setFilterAnchor(null);
+                                setActiveFilterCol(null);
+                            }}
+                            columnKey={activeFilterCol?.key}
+                            columnLabel={activeFilterCol?.label}
+                            options={uniqueValuesForHeader}
+                            selectedValues={
+                                activeFilterCol ? columnFilters[activeFilterCol.key] : undefined
+                            }
+                            onFilterChange={(selected) => {
+                                if (activeFilterCol) {
+                                    setColumnFilters((prev) => ({
+                                        ...prev,
+                                        [activeFilterCol.key]: selected,
+                                    }));
+                                    setPage(1);
+                                }
+                            }}
+                        />
+
+                        {/* Column Settings Menu */}
+                        <Menu
+                            anchorEl={settingsAnchor}
+                            open={Boolean(settingsAnchor)}
+                            onClose={() => setSettingsAnchor(null)}
+                            PaperProps={{ sx: { width: 320, maxHeight: 500, p: 1.5 } }}
+                        >
+                            <Typography fontSize="0.78rem" fontWeight={700} color={themeNavy} mb={0.75}>
+                                Enabled Columns ({expandedColumns.filter((c) => c.enabled).length})
+                            </Typography>
+                            <DndContext
+                                sensors={sensors}
+                                collisionDetection={closestCenter}
+                                onDragEnd={({ active, over }) => {
+                                    if (!over || active.id === over.id) return;
+                                    setExpandedColumns((prev) => {
+                                        const enabledList = prev
+                                            .filter((c) => c.enabled)
+                                            .sort((a, b) => a.order - b.order);
+                                        const oldIdx = enabledList.findIndex((c) => c.key === active.id);
+                                        const newIdx = enabledList.findIndex((c) => c.key === over.id);
+                                        if (oldIdx === -1 || newIdx === -1) return prev;
+                                        const reordered = arrayMove(enabledList, oldIdx, newIdx);
+                                        return prev.map((c) => {
+                                            const idx = reordered.findIndex((r) => r.key === c.key);
+                                            return idx !== -1 ? { ...c, order: idx } : c;
+                                        });
+                                    });
+                                }}
+                            >
+                                <SortableContext
+                                    items={enabledExpandedColumns.map((c) => c.key)}
+                                    strategy={verticalListSortingStrategy}
+                                >
+                                    {enabledExpandedColumns.map((col) => (
+                                        <SortableColumnItem
+                                            key={col.key}
+                                            col={col}
+                                            onToggle={(key) =>
+                                                setExpandedColumns((prev) =>
+                                                    prev.map((c) =>
+                                                        c.key === key ? { ...c, enabled: false } : c
+                                                    )
+                                                )
+                                            }
+                                        />
+                                    ))}
+                                </SortableContext>
+                            </DndContext>
+
+                            <Typography fontSize="0.78rem" fontWeight={700} color="#64748b" mt={1.5} mb={0.5}>
+                                Disabled Columns ({expandedColumns.filter((c) => !c.enabled).length})
+                            </Typography>
+                            <Box sx={{ maxHeight: 210, overflowY: "auto" }}>
+                                {expandedColumns
+                                    .filter((c) => !c.enabled)
+                                    .map((col) => (
+                                        <Box
+                                            key={col.key}
+                                            sx={{
+                                                display: "flex",
+                                                alignItems: "center",
+                                                justifyContent: "space-between",
+                                                py: 0.25,
+                                                px: 0.5,
+                                            }}
+                                        >
+                                            <Typography fontSize="0.76rem">{col.label}</Typography>
+                                            <Switch
+                                                size="small"
+                                                checked={false}
+                                                onChange={() =>
+                                                    setExpandedColumns((prev) =>
+                                                        prev.map((c) =>
+                                                            c.key === col.key ? { ...c, enabled: true } : c
+                                                        )
+                                                    )
+                                                }
+                                            />
+                                        </Box>
+                                    ))}
+                            </Box>
+                        </Menu>
+                    </Box>
                 )}
             </Box>
 
@@ -874,7 +1240,7 @@ const ConversionReport: React.FC = () => {
                     </IconButton>
                 </DialogTitle>
 
-                <DialogContent sx={{ p: 2, bgcolor: "#f1f5f9" }}>
+                <DialogContent sx={{ p: 2.5, pt: "24px !important", bgcolor: "#f1f5f9" }}>
                     {popupLoading ? (
                         <Box
                             sx={{
@@ -1061,15 +1427,6 @@ const ConversionReport: React.FC = () => {
                         sx={{ textTransform: "none" }}
                     >
                         Close
-                    </Button>
-                    <Button
-                        size="small"
-                        variant="contained"
-                        startIcon={<PrintIcon />}
-                        onClick={() => window.print()}
-                        sx={{ textTransform: "none", bgcolor: themeNavy }}
-                    >
-                        Print Details
                     </Button>
                 </DialogActions>
             </Dialog>

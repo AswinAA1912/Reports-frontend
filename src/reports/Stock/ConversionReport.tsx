@@ -72,19 +72,18 @@ const INITIAL_EXPANDED_COLUMNS: ConversionExpandedColumn[] = [
     { key: "date", label: "Date", width: "6.5%", minWidth: 92, align: "left", enabled: true, order: 1 },
     { key: "vchNo", label: "Vch.No", width: "9%", minWidth: 120, align: "left", enabled: true, order: 2 },
     { key: "voucher", label: "Voucher", width: "7%", minWidth: 100, align: "left", enabled: true, order: 3 },
-    { key: "consumption", label: "Consumption", width: "10%", minWidth: 130, align: "left", enabled: true, order: 4 },
-    { key: "from", label: "From", width: "6%", minWidth: 100, align: "left", enabled: true, order: 5 },
-    { key: "cTonnage", label: "C.Tonnage", width: "5%", minWidth: 85, align: "right", enabled: true, order: 6 },
-    { key: "productions", label: "Productions", width: "10%", minWidth: 130, align: "left", enabled: true, order: 7 },
-    { key: "to", label: "To", width: "6%", minWidth: 100, align: "left", enabled: true, order: 8 },
-    { key: "pTonnage", label: "P.Tonnage", width: "5%", minWidth: 85, align: "right", enabled: true, order: 9 },
-    { key: "conversionWastage", label: "Conversion (Wastage)", width: "6%", minWidth: 100, align: "right", enabled: true, order: 10 },
-    { key: "diff", label: "Diff", width: "3.5%", minWidth: 70, align: "right", enabled: true, order: 11 },
-    { key: "diffPercent", label: "Diff (%)", width: "4%", minWidth: 74, align: "right", enabled: true, order: 12 },
-    { key: "narration", label: "Narration", width: "4%", minWidth: 110, align: "left", enabled: true, order: 13 },
-    { key: "staffInvolved", label: "Staff Involved", width: "6%", minWidth: 120, align: "left", enabled: true, order: 14 },
-    { key: "staffManHours", label: "Staff MAN HOURS", width: "4%", minWidth: 95, align: "center", enabled: true, order: 15 },
-    { key: "assetsDurations", label: "Assets Durations", width: "4%", minWidth: 95, align: "center", enabled: true, order: 16 },
+    { key: "consumption", label: "Consumption", width: "11.5%", minWidth: 130, align: "left", enabled: true, order: 4 },
+    { key: "from", label: "From", width: "7%", minWidth: 100, align: "left", enabled: true, order: 5 },
+    { key: "cTonnage", label: "C.Tonnage", width: "4.5%", minWidth: 72, align: "right", enabled: true, order: 6 },
+    { key: "productions", label: "Productions", width: "11.5%", minWidth: 130, align: "left", enabled: true, order: 7 },
+    { key: "to", label: "To", width: "7%", minWidth: 100, align: "left", enabled: true, order: 8 },
+    { key: "pTonnage", label: "P.Tonnage", width: "4.5%", minWidth: 72, align: "right", enabled: true, order: 9 },
+    { key: "conversionWastage", label: "Conversion (Wastage)", width: "5%", minWidth: 80, align: "right", enabled: true, order: 10 },
+    { key: "diff", label: "Diff", width: "3.5%", minWidth: 58, align: "right", enabled: true, order: 11 },
+    { key: "diffPercent", label: "Diff (%)", width: "4%", minWidth: 64, align: "right", enabled: true, order: 12 },
+    { key: "staffInvolved", label: "Staff Involved", width: "7%", minWidth: 120, align: "left", enabled: true, order: 13 },
+    { key: "staffManHours", label: "Staff MAN HOURS", width: "4%", minWidth: 95, align: "center", enabled: true, order: 14 },
+    { key: "assetsDurations", label: "Assets Durations", width: "4%", minWidth: 95, align: "center", enabled: true, order: 15 },
 ];
 
 const SKIPPED_DYNAMIC_KEYS = new Set([
@@ -826,7 +825,8 @@ const ConversionReport: React.FC = () => {
                                 minHeight: 0,
                                 border: "1px solid #cbd5e1",
                                 borderRadius: 1.5,
-                                overflow: "auto",
+                                overflowY: "auto",
+                                overflowX: "hidden",
                                 width: "100%",
                                 boxShadow: "0 1px 3px rgba(15, 23, 42, 0.08)",
                             }}
@@ -836,12 +836,11 @@ const ConversionReport: React.FC = () => {
                                 stickyHeader
                                 sx={{
                                     width: "100%",
-                                    minWidth: "max-content",
-                                    tableLayout: "auto",
+                                    tableLayout: "fixed",
                                     borderCollapse: "separate",
                                     borderSpacing: 0,
                                     "& th, & td": {
-                                        px: 1.25,
+                                        px: 0.6,
                                         boxSizing: "border-box",
                                     },
                                     "& thead th": {
@@ -894,11 +893,12 @@ const ConversionReport: React.FC = () => {
                                                         bgcolor: themeNavy,
                                                         color: "#fff",
                                                         fontWeight: 700,
-                                                        fontSize: "0.74rem",
-                                                        py: 0.85,
-                                                        minWidth: col.minWidth,
-                                                        whiteSpace: "nowrap",
-                                                        lineHeight: 1.25,
+                                                        fontSize: "0.69rem",
+                                                        py: 0.7,
+                                                        width: enabledExpandedColumns.length <= 17 ? col.width : undefined,
+                                                        whiteSpace: "normal",
+                                                        wordBreak: "break-word",
+                                                        lineHeight: 1.2,
                                                         cursor: isFilterable ? "pointer" : "default",
                                                         userSelect: "none",
                                                         "&:hover": isFilterable
@@ -933,6 +933,11 @@ const ConversionReport: React.FC = () => {
                                     {paginatedExpandedRows.map((row, idx) => {
                                         const isRowExpanded = Boolean(expandedEntryIds[row.id]);
                                         const displaySno = (page - 1) * rowsPerPage + idx + 1;
+                                        const hasNarration = Boolean(
+                                            row.narration &&
+                                            row.narration.trim() !== "" &&
+                                            row.narration.trim() !== "-"
+                                        );
                                         return (
                                             <React.Fragment key={row.id}>
                                                 <TableRow
@@ -946,6 +951,14 @@ const ConversionReport: React.FC = () => {
                                                                 ? "#ffffff"
                                                                 : "#f8fafc",
                                                         "&:hover": { bgcolor: "#eff6ff" },
+                                                        ...(hasNarration
+                                                            ? {
+                                                                "& td": {
+                                                                    borderBottom: "none !important",
+                                                                    pb: 0.3,
+                                                                },
+                                                            }
+                                                            : {}),
                                                     }}
                                                 >
                                                     {enabledExpandedColumns.map((col) => {
@@ -1018,18 +1031,13 @@ const ConversionReport: React.FC = () => {
                                                             );
                                                         }
                                                         const rawVal = (row as any)[col.key];
-                                                        const isLongText =
-                                                            col.key === "narration" ||
-                                                            col.key === "consumption" ||
-                                                            col.key === "productions" ||
-                                                            col.key === "staffInvolved";
                                                         return (
                                                             <TableCell
                                                                 key={col.key}
                                                                 align={col.align}
                                                                 sx={{
-                                                                    fontSize: "0.75rem",
-                                                                    py: 0.8,
+                                                                    fontSize: "0.71rem",
+                                                                    py: 0.65,
                                                                     fontWeight:
                                                                         col.key === "vchNo" ||
                                                                             col.key === "cTonnage" ||
@@ -1040,9 +1048,8 @@ const ConversionReport: React.FC = () => {
                                                                         col.key === "cTonnage" || col.key === "pTonnage"
                                                                             ? themeNavy
                                                                             : undefined,
-                                                                    whiteSpace: isLongText ? "normal" : "nowrap",
-                                                                    maxWidth: isLongText ? 260 : undefined,
-                                                                    wordBreak: isLongText ? "break-word" : undefined,
+                                                                    whiteSpace: "normal",
+                                                                    wordBreak: "break-word",
                                                                 }}
                                                             >
                                                                 {rawVal !== undefined && rawVal !== null && String(rawVal) !== ""
@@ -1052,6 +1059,40 @@ const ConversionReport: React.FC = () => {
                                                         );
                                                     })}
                                                 </TableRow>
+
+                                                {hasNarration && (
+                                                    <TableRow
+                                                        onClick={() => handleRowClick(row)}
+                                                        sx={{
+                                                            cursor: "pointer",
+                                                            bgcolor: isRowExpanded
+                                                                ? "#eff6ff"
+                                                                : idx % 2 === 0
+                                                                    ? "#ffffff"
+                                                                    : "#f8fafc",
+                                                            "&:hover": { bgcolor: "#eff6ff" },
+                                                        }}
+                                                    >
+                                                        <TableCell
+                                                            colSpan={enabledExpandedColumns.length}
+                                                            sx={{
+                                                                pt: 0,
+                                                                pb: 0.6,
+                                                                pl: 4,
+                                                                fontSize: "0.71rem",
+                                                                color: "#475569",
+                                                                whiteSpace: "normal",
+                                                                wordBreak: "break-word",
+                                                                borderBottom: "1px solid #cbd5e1",
+                                                            }}
+                                                        >
+                                                            <Box component="span" sx={{ fontWeight: 700, mr: 0.75, color: themeNavy }}>
+                                                                *
+                                                            </Box>
+                                                            {row.narration}
+                                                        </TableCell>
+                                                    </TableRow>
+                                                )}
 
                                                 {isRowExpanded &&
                                                     row.items.map((item, itemIdx) => (

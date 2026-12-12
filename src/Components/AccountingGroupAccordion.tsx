@@ -29,6 +29,14 @@ export interface AccountingGroupAccordionProps {
     renderGroupSummary?: (group: AccountingGroupItem) => React.ReactNode;
     /** Optional body slot rendered inside an expanded group (e.g., mapped accounts/invoices/balances). */
     renderGroupDetails?: (group: AccountingGroupItem) => React.ReactNode;
+    /** Optional parent Group_Id to scope root level for drill-down navigation. */
+    rootParentId?: string | number | null;
+    /** Currently navigated-into group (for drill-down mode); its renderGroupDetails renders inside the component. */
+    currentGroup?: AccountingGroupItem | null;
+    /** When true, clicking a group calls onSelectGroup without inline accordion expansion. */
+    disableInlineExpand?: boolean;
+    /** Optional custom empty-state message. */
+    emptyMessage?: string;
 }
 
 const getParentId = (item: AccountingGroupItem): string =>
@@ -44,6 +52,10 @@ export const AccountingGroupAccordion: React.FC<AccountingGroupAccordionProps> =
     onSelectGroup,
     renderGroupSummary,
     renderGroupDetails,
+    rootParentId = null,
+    currentGroup = null,
+    disableInlineExpand = false,
+    emptyMessage = "No accounting groups found.",
 }) => {
     const [fetchedGroups, setFetchedGroups] = useState<AccountingGroupItem[]>([]);
     const [loading, setLoading] = useState<boolean>(false);
@@ -72,11 +84,6 @@ export const AccountingGroupAccordion: React.FC<AccountingGroupAccordionProps> =
 
     const allGroups = propGroups ?? fetchedGroups;
 
-    const rootGroups = useMemo(
-        () => allGroups.slice(0, initialRootLimit),
-        [allGroups, initialRootLimit]
-    );
-
     const childrenByParentId = useMemo(() => {
         const map = new Map<string, AccountingGroupItem[]>();
         allGroups.forEach((item) => {
@@ -90,6 +97,13 @@ export const AccountingGroupAccordion: React.FC<AccountingGroupAccordionProps> =
         });
         return map;
     }, [allGroups]);
+
+    const rootGroups = useMemo(() => {
+        if (rootParentId !== null && rootParentId !== undefined && String(rootParentId).trim() !== "") {
+            return childrenByParentId.get(String(rootParentId).trim()) || [];
+        }
+        return allGroups.slice(0, initialRootLimit);
+    }, [allGroups, initialRootLimit, rootParentId, childrenByParentId]);
 
     const handleToggle = (group: AccountingGroupItem, isExpanded: boolean) => {
         const gid = getGroupId(group);
@@ -111,7 +125,7 @@ export const AccountingGroupAccordion: React.FC<AccountingGroupAccordionProps> =
             );
             const hasChildren = children.length > 0;
             const hasCustomDetails = Boolean(renderGroupDetails);
-            const isExpandable = hasChildren || hasCustomDetails;
+            const isExpandable = !disableInlineExpand && (hasChildren || hasCustomDetails);
             const isExpanded = Boolean(expandedMap[gid]);
             const isSelected =
                 selectedGroupId !== null &&
@@ -217,15 +231,23 @@ export const AccountingGroupAccordion: React.FC<AccountingGroupAccordionProps> =
         );
     }
 
-    if (rootGroups.length === 0) {
+    const currentGroupDetails =
+        currentGroup && renderGroupDetails ? renderGroupDetails(currentGroup) : null;
+
+    if (rootGroups.length === 0 && !currentGroupDetails) {
         return (
             <Typography sx={{ fontSize: "0.82rem", color: "#64748b", py: 2, textAlign: "center" }}>
-                No accounting groups found.
+                {emptyMessage}
             </Typography>
         );
     }
 
-    return <Box>{renderGroupNodes(rootGroups, 0, new Set<string>())}</Box>;
+    return (
+        <Box>
+            {rootGroups.length > 0 && renderGroupNodes(rootGroups, 0, new Set<string>())}
+            {currentGroupDetails}
+        </Box>
+    );
 };
 
 export default AccountingGroupAccordion;

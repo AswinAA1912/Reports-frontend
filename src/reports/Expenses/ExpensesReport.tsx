@@ -4,7 +4,7 @@ import {
     TableHead, TableRow, Paper, IconButton, Typography,
     Tooltip, Menu, Switch, CircularProgress, Button,
     Dialog, DialogTitle, DialogContent, DialogActions,
-    RadioGroup, FormControlLabel, Radio
+    RadioGroup, FormControlLabel, Radio, Breadcrumbs, Link
 } from "@mui/material";
 
 import SettingsIcon from "@mui/icons-material/Settings";
@@ -38,6 +38,11 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 
 import { onlinePaymentReportService } from "../../services/expenseReport.service";
+import AccountingGroupAccordion from "../../Components/AccountingGroupAccordion";
+import {
+    AccountingGroupItem,
+    AccountingOutstandingService,
+} from "../../services/accountingOutstanding.service";
 
 const formatINR = (v: number) =>
     new Intl.NumberFormat("en-IN", {
@@ -104,6 +109,7 @@ export const mapExpenseData = (
 
             if (!groupMap[groupName]) {
                 groupMap[groupName] = {
+                    groupId: normalize(matchedExpense.Group_Id),
                     name: groupName,
                     dr: 0,
                     cr: 0,
@@ -223,7 +229,8 @@ const ExpensesReport = () => {
     const today = dayjs().format("YYYY-MM-DD");
 
     const [data, setData] = useState<any>(null);
-    const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
+    const [accountingGroups, setAccountingGroups] = useState<AccountingGroupItem[]>([]);
+    const [groupPath, setGroupPath] = useState<AccountingGroupItem[]>([]);
     const [expandedLedgers, setExpandedLedgers] = useState<string[]>([]);
     const [columns, setColumns] = useState<any[]>([]);
 
@@ -250,6 +257,16 @@ const ExpensesReport = () => {
     useEffect(() => {
         fetchData();
     }, [filters.Date.from, filters.Date.to]);
+
+    useEffect(() => {
+        AccountingOutstandingService.getAccountingGroups()
+            .then((res) => {
+                setAccountingGroups(Array.isArray(res.data?.data) ? res.data.data : []);
+            })
+            .catch(() => {
+                setAccountingGroups([]);
+            });
+    }, []);
 
     const DEFAULT_ENABLED = [
         "payment_date",
@@ -351,7 +368,6 @@ const ExpensesReport = () => {
             setColumns(dynamicCols);
             setData(mapped);
 
-            setExpandedGroups([]);
             setExpandedLedgers([]);
 
         } catch {
@@ -1062,15 +1078,149 @@ const ExpensesReport = () => {
     const activeType = toggleMode === "Abstract" ? "Direct" : "Indirect";
     const section = data?.[activeType];
 
-    const getSectionSummary = (section: any) => {
-        const dr = section.groups.reduce((s: number, g: any) => s + (g.dr || 0), 0);
-        const cr = section.groups.reduce((s: number, g: any) => s + (g.cr || 0), 0);
+    const currentSelectedGroup =
+        groupPath.length > 0 ? groupPath[groupPath.length - 1] : null;
+
+    const getDescendantGroupKeys = useMemo(() => {
+        const childrenMap = new Map<string, AccountingGroupItem[]>();
+        accountingGroups.forEach((g) => {
+            const pid = String(g.Parent_AC_id ?? g.Parent_Acc_Id ?? "").trim();
+            const gid = String(g.Group_Id ?? "").trim();
+            if (!pid || pid === gid) return;
+            if (!childrenMap.has(pid)) childrenMap.set(pid, []);
+            childrenMap.get(pid)!.push(g);
+        });
+
+        return (rootGroup: AccountingGroupItem) => {
+            const ids = new Set<string>();
+            const names = new Set<string>();
+            const queue: AccountingGroupItem[] = [rootGroup];
+            while (queue.length > 0) {
+                const cur = queue.shift()!;
+                const gid = String(cur.Group_Id ?? "").trim();
+                const gname = String(cur.Group_Name ?? "").trim().toLowerCase();
+                if (gid && !ids.has(gid)) {
+                    ids.add(gid);
+                    if (gname) names.add(gname);
+                    (childrenMap.get(gid) || []).forEach((child) => queue.push(child));
+                }
+            }
+            return { ids, names };
+        };
+    }, [accountingGroups]);
+
+    const filteredSection = useMemo(() => {
+        if (!section) return null;
+        if (!currentSelectedGroup) return section;
+        const { ids, names } = getDescendantGroupKeys(currentSelectedGroup);
+        const matchingGroups = (section.groups || []).filter((g: any) => {
+            const gid = String(g.groupId ?? "").trim();
+            const gname = String(g.name ?? "").trim().toLowerCase();
+            return (gid && ids.has(gid)) || (gname && names.has(gname));
+        });
+        return {
+            ...section,
+            groups: matchingGroups,
+        };
+    }, [section, currentSelectedGroup, getDescendantGroupKeys]);
+
+    const getGroupExpenseTotals = (group: AccountingGroupItem) => {
+        if (!section) return { dr: 0, cr: 0, balance: 0 };
+        const { ids, names } = getDescendantGroupKeys(group);
+        let dr = 0;
+        let cr = 0;
+        (section.groups || []).forEach((g: any) => {
+            const gid = String(g.groupId ?? "").trim();
+            const gname = String(g.name ?? "").trim().toLowerCase();
+            if ((gid && ids.has(gid)) || (gname && names.has(gname))) {
+                dr += g.dr || 0;
+                cr += g.cr || 0;
+            }
+        });
+        return { dr, cr, balance: dr - cr };
+    };
+
+    const getSectionSummary = (sec: any) => {
+        const dr = sec.groups.reduce((s: number, g: any) => s + (g.dr || 0), 0);
+        const cr = sec.groups.reduce((s: number, g: any) => s + (g.cr || 0), 0);
         const balance = dr - cr;
 
         return { dr, cr, balance };
     };
 
-    const summary = section ? getSectionSummary(section) : null;
+    const summary = filteredSection ? getSectionSummary(filteredSection) : null;
+
+    const { accountingGroupsWithData, rootGroupsWithDataCount } = useMemo(() => {
+        if (!section) {
+            return { accountingGroupsWithData: [] as AccountingGroupItem[], rootGroupsWithDataCount: 0 };
+        }
+        const isPrimaryGroup = (grp: AccountingGroupItem) => {
+            const gname = String(grp.Group_Name ?? "")
+                .replace(/[^a-zA-Z0-9\s]/g, "")
+                .trim()
+                .toLowerCase();
+            return gname === "primary";
+        };
+        const primaryIds = new Set(
+            accountingGroups
+                .filter(isPrimaryGroup)
+                .map((g) => String(g.Group_Id ?? "").trim())
+                .filter(Boolean)
+        );
+        const nonPrimaryGroups = accountingGroups.filter((g) => !isPrimaryGroup(g));
+        const allIds = new Set(
+            nonPrimaryGroups.map((g) => String(g.Group_Id ?? "").trim()).filter(Boolean)
+        );
+        const hasGroupData = (grp: AccountingGroupItem) => {
+            const { ids, names } = getDescendantGroupKeys(grp);
+            return (section.groups || []).some((g: any) => {
+                const gid = String(g.groupId ?? "").trim();
+                const gname = String(g.name ?? "").trim().toLowerCase();
+                const matched = (gid && ids.has(gid)) || (gname && names.has(gname));
+                return matched && ((g.dr || 0) !== 0 || (g.cr || 0) !== 0);
+            });
+        };
+        const isRootGroup = (grp: AccountingGroupItem) => {
+            const pid = String(grp.Parent_AC_id ?? grp.Parent_Acc_Id ?? "").trim();
+            const gid = String(grp.Group_Id ?? "").trim();
+            return !pid || pid === gid || primaryIds.has(pid) || !allIds.has(pid);
+        };
+
+        const rootRaw = nonPrimaryGroups.filter((g) => isRootGroup(g) && hasGroupData(g));
+        const childRaw = nonPrimaryGroups.filter((g) => !isRootGroup(g) && hasGroupData(g));
+
+        if (rootRaw.length === 0 && (section.groups || []).length > 0) {
+            const fallbackRoots: AccountingGroupItem[] = (section.groups || [])
+                .filter((g: any) => (g.dr || 0) !== 0 || (g.cr || 0) !== 0)
+                .map((g: any) => ({
+                    Group_Id: String(g.groupId || g.name),
+                    Group_Name: String(g.name || "Others"),
+                    Parent_AC_id: "0",
+                }));
+            return {
+                accountingGroupsWithData: fallbackRoots,
+                rootGroupsWithDataCount: fallbackRoots.length,
+            };
+        }
+
+        return {
+            accountingGroupsWithData: [...rootRaw, ...childRaw],
+            rootGroupsWithDataCount: rootRaw.length,
+        };
+    }, [accountingGroups, section, getDescendantGroupKeys]);
+
+    useEffect(() => {
+        setGroupPath([]);
+    }, [toggleMode]);
+
+    const childAccountingGroupsCount = useMemo(() => {
+        if (!currentSelectedGroup) return rootGroupsWithDataCount;
+        const pid = String(currentSelectedGroup.Group_Id ?? "").trim();
+        return accountingGroupsWithData.filter(
+            (g) => String(g.Parent_AC_id ?? g.Parent_Acc_Id ?? "").trim() === pid &&
+                String(g.Group_Id ?? "").trim() !== pid
+        ).length;
+    }, [accountingGroupsWithData, currentSelectedGroup, rootGroupsWithDataCount]);
 
 
     /* ================= RENDER ================= */
@@ -1118,42 +1268,117 @@ const ExpensesReport = () => {
                     overflowX: "hidden",
                 }}>
 
-                    {data && section && (
-                        <Box mb={2}>
-
-                            {/* 🔷 LIST HEADER */}
-                            <Box
-                                display="flex"
-                                justifyContent="space-between"
-                                alignItems="center"
-                                sx={{
-                                    position: "sticky",
-                                    top: 0,
-                                    zIndex: 10,
-                                    bgcolor: "primary.main",
-                                    color: "primary.contrastText",
-                                    p: 1.5,
-                                    mb: 1.5,
-                                    borderRadius: 1,
-                                    boxShadow: "0 2px 4px rgba(0,0,0,0.1)",
-                                }}
-                            >
-                                <Typography fontWeight={700} sx={{ ml: 4 }}>
-                                    Particulars
-                                </Typography>
-
-                                <Box
-                                    display="grid"
-                                    gridTemplateColumns="160px 160px 220px"
-                                    alignItems="center"
+                    {/* 🔷 TOP PATH-WISE BREADCRUMB BAR */}
+                    <Paper
+                        elevation={0}
+                        sx={{
+                            border: "1px solid #cbd5e1",
+                            borderRadius: 1.5,
+                            px: 1.5,
+                            py: 1,
+                            mb: 1.5,
+                            bgcolor: "#ffffff",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: 1,
+                        }}
+                    >
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                            <Breadcrumbs separator="›" sx={{ fontSize: "0.82rem" }}>
+                                <Link
+                                    component="button"
+                                    underline={groupPath.length > 0 ? "hover" : "none"}
+                                    onClick={() => setGroupPath([])}
+                                    sx={{
+                                        fontWeight: groupPath.length === 0 ? 700 : 600,
+                                        color: groupPath.length === 0 ? "#1E3A8A" : "#475569",
+                                        cursor: "pointer",
+                                        fontSize: "0.82rem",
+                                    }}
                                 >
-                                    <Typography fontWeight={700} sx={{ textAlign: "right", pr: 3 }}>Debit</Typography>
-                                    <Typography fontWeight={700} sx={{ textAlign: "right", pr: 3 }}>Credit</Typography>
-                                    <Typography fontWeight={700} sx={{ textAlign: "right", pr: 3 }}>Balance</Typography>
-                                </Box>
-                            </Box>
+                                    All Groups
+                                </Link>
+                                {groupPath.map((grp, idx) => {
+                                    const isLast = idx === groupPath.length - 1;
+                                    return isLast ? (
+                                        <Typography
+                                            key={grp.Group_Id}
+                                            sx={{
+                                                fontWeight: 700,
+                                                color: "#1E3A8A",
+                                                fontSize: "0.82rem",
+                                            }}
+                                        >
+                                            {grp.Group_Name}
+                                        </Typography>
+                                    ) : (
+                                        <Link
+                                            key={grp.Group_Id}
+                                            component="button"
+                                            underline="hover"
+                                            onClick={() =>
+                                                setGroupPath((prev) => prev.slice(0, idx + 1))
+                                            }
+                                            sx={{
+                                                fontWeight: 600,
+                                                color: "#475569",
+                                                cursor: "pointer",
+                                                fontSize: "0.82rem",
+                                            }}
+                                        >
+                                            {grp.Group_Name}
+                                        </Link>
+                                    );
+                                })}
+                            </Breadcrumbs>
+                        </Box>
+                        {currentSelectedGroup && (
+                            <Button
+                                size="small"
+                                onClick={() => setGroupPath([])}
+                                sx={{ textTransform: "none", fontSize: "0.75rem", fontWeight: 600 }}
+                            >
+                                Clear Selection
+                            </Button>
+                        )}
+                    </Paper>
 
-                            {/* 🔷 HEADER */}
+                    {/* 🔷 UNIFIED STICKY HEADER & SUMMARY */}
+                    <Box mb={2}>
+                        <Box
+                            display="flex"
+                            justifyContent="space-between"
+                            alignItems="center"
+                            sx={{
+                                position: "sticky",
+                                top: 0,
+                                zIndex: 10,
+                                bgcolor: "primary.main",
+                                color: "primary.contrastText",
+                                p: 1.5,
+                                mb: 1.5,
+                                borderRadius: 1,
+                                boxShadow: "0 2px 4px rgba(0,0,0,0.1)",
+                            }}
+                        >
+                            <Typography fontWeight={700} sx={{ ml: 4 }}>
+                                Particulars
+                            </Typography>
+
+                            <Box
+                                display="grid"
+                                gridTemplateColumns="160px 160px 220px"
+                                alignItems="center"
+                            >
+                                <Typography fontWeight={700} sx={{ textAlign: "right", pr: 3 }}>Debit</Typography>
+                                <Typography fontWeight={700} sx={{ textAlign: "right", pr: 3 }}>Credit</Typography>
+                                <Typography fontWeight={700} sx={{ textAlign: "right", pr: 3 }}>Balance</Typography>
+                            </Box>
+                        </Box>
+
+                        {data && filteredSection && (
                             <Box
                                 display="flex"
                                 justifyContent="space-between"
@@ -1161,7 +1386,7 @@ const ExpensesReport = () => {
                                 border="1px solid #cbd5e1"
                                 borderRadius={1}
                                 p={1.5}
-                                mb={1}
+                                mb={1.5}
                                 flexWrap="wrap"
                                 gap={2}
                                 sx={{
@@ -1171,17 +1396,14 @@ const ExpensesReport = () => {
                                             : "#fef2f2",
                                 }}
                             >
-                                {/* LEFT TITLE */}
-                                <Typography
-                                    fontWeight={700}
-                                    fontSize="15px"
-                                >
-                                    {activeType === "Direct"
-                                        ? "DIRECT EXPENSES"
-                                        : "INDIRECT EXPENSES"}
+                                <Typography fontWeight={700} fontSize="15px">
+                                    {currentSelectedGroup
+                                        ? `${currentSelectedGroup.Group_Name} (${activeType === "Direct" ? "DIRECT" : "INDIRECT"} EXPENSES)`
+                                        : activeType === "Direct"
+                                            ? "DIRECT EXPENSES"
+                                            : "INDIRECT EXPENSES"}
                                 </Typography>
 
-                                {/* RIGHT SUMMARY */}
                                 <Box
                                     display="grid"
                                     gridTemplateColumns="160px 160px 220px"
@@ -1210,239 +1432,325 @@ const ExpensesReport = () => {
                                     </Typography>
                                 </Box>
                             </Box>
+                        )}
 
-                            {/* 🔷 GROUPS */}
-                            {section.groups.map((group: any) => {
-                                const gKey = activeType + group.name;
-                                const openGroup = expandedGroups.includes(gKey);
-
-                                return (
-                                    <Box key={gKey} mb={1}>
-
-                                        {/* 🔷 PRIMARY GROUP */}
+                        {/* 🔷 ACCOUNTING GROUPWISE ACCORDION (WITH MAPPED EXPENSE DATA INSIDE) */}
+                        <Box mb={1.5}>
+                            <AccountingGroupAccordion
+                                groups={accountingGroupsWithData}
+                                initialRootLimit={rootGroupsWithDataCount}
+                                rootParentId={currentSelectedGroup ? currentSelectedGroup.Group_Id : null}
+                                currentGroup={currentSelectedGroup}
+                                disableInlineExpand
+                                selectedGroupId={currentSelectedGroup?.Group_Id ?? null}
+                                onSelectGroup={(grp) => {
+                                    setGroupPath((prev) => {
+                                        const last = prev[prev.length - 1];
+                                        if (last && String(last.Group_Id) === String(grp.Group_Id)) {
+                                            return prev;
+                                        }
+                                        return [...prev, grp];
+                                    });
+                                }}
+                                emptyMessage="No accounting groups found."
+                                renderGroupSummary={(grp) => {
+                                    const totals = getGroupExpenseTotals(grp);
+                                    return (
                                         <Box
-                                            display="flex"
-                                            justifyContent="space-between"
-                                            sx={{ background: "#f1f5f9", p: 1, cursor: "pointer" }}
-                                            onClick={() =>
-                                                setExpandedGroups(p =>
-                                                    p.includes(gKey)
-                                                        ? p.filter(x => x !== gKey)
-                                                        : [...p, gKey]
-                                                )
-                                            }
+                                            display="grid"
+                                            gridTemplateColumns="160px 160px 220px"
+                                            alignItems="center"
                                         >
-                                            <Box display="flex" alignItems="center">
-                                                {openGroup ? <ExpandMoreIcon /> : <ChevronRightIcon />}
-                                                <Typography ml={1}>{group.name}</Typography>
-                                            </Box>
-
-                                            <Box
-                                                display="grid"
-                                                gridTemplateColumns="160px 160px 220px"
-                                                alignItems="center"
+                                            <Typography
+                                                fontWeight={600}
+                                                sx={{
+                                                    textAlign: "right",
+                                                    pr: 2,
+                                                    fontSize: "0.84rem",
+                                                    color: totals.dr === 0 ? "#94a3b8" : "#0f172a",
+                                                }}
                                             >
+                                                {renderFormattedAmount(totals.dr)}
+                                            </Typography>
 
-                                                <Typography fontWeight={600} sx={{ textAlign: "right", pr: 3 }}>
-                                                    {renderFormattedAmount(group.dr)}
-                                                </Typography>
+                                            <Typography
+                                                fontWeight={600}
+                                                sx={{
+                                                    textAlign: "right",
+                                                    pr: 2,
+                                                    fontSize: "0.84rem",
+                                                    color: totals.cr === 0 ? "#94a3b8" : "#0f172a",
+                                                }}
+                                            >
+                                                {renderFormattedAmount(totals.cr)}
+                                            </Typography>
 
-                                                <Typography fontWeight={600} sx={{ textAlign: "right", pr: 3 }}>
-                                                    {renderFormattedAmount(group.cr)}
-                                                </Typography>
-
-                                                <Typography fontWeight={700} color={group.balance >= 0 ? "green" : "red"} sx={{ textAlign: "right", pr: 3 }}>
-                                                    {renderFormattedAmount(Math.abs(group.balance))} {group.balance >= 0 ? "DR" : "CR"}
-                                                </Typography>
-
-                                            </Box>
+                                            <Typography
+                                                fontWeight={700}
+                                                sx={{
+                                                    textAlign: "right",
+                                                    pr: 2,
+                                                    fontSize: "0.84rem",
+                                                    color:
+                                                        totals.dr === 0 && totals.cr === 0
+                                                            ? "#94a3b8"
+                                                            : totals.balance >= 0
+                                                                ? "success.main"
+                                                                : "error.main",
+                                                }}
+                                            >
+                                                {renderFormattedAmount(Math.abs(totals.balance))}{" "}
+                                                {totals.balance >= 0 ? "DR" : "CR"}
+                                            </Typography>
                                         </Box>
+                                    );
+                                }}
+                                renderGroupDetails={(grp) => {
+                                    if (!data || !section) return null;
+                                    const targetId = String(grp.Group_Id ?? "").trim();
+                                    const targetName = String(grp.Group_Name ?? "").trim().toLowerCase();
+                                    const directGroups = (section.groups || []).filter((g: any) => {
+                                        const gid = String(g.groupId ?? "").trim();
+                                        const gname = String(g.name ?? "").trim().toLowerCase();
+                                        return (gid && gid === targetId) || (gname && gname === targetName);
+                                    });
 
-                                        {/* 🔷 SUB GROUP */}
-                                        {openGroup && group.subGroups.map((sub: any) => {
-                                            const sKey = gKey + sub.name;
-                                            const openSub = expandedLedgers.includes(sKey);
-
+                                    if (directGroups.length === 0) {
+                                        if (childAccountingGroupsCount === 0) {
                                             return (
-                                                <Box key={sKey}>
+                                                <Paper
+                                                    elevation={0}
+                                                    sx={{
+                                                        border: "1px solid #e2e8f0",
+                                                        borderRadius: 1,
+                                                        p: 3,
+                                                        textAlign: "center",
+                                                    }}
+                                                >
+                                                    <Typography sx={{ fontSize: "0.85rem", color: "#64748b" }}>
+                                                        No expense entries mapped under "{grp.Group_Name}".
+                                                    </Typography>
+                                                </Paper>
+                                            );
+                                        }
+                                        return null;
+                                    }
 
-                                                    <Box
-                                                        display="flex"
-                                                        justifyContent="space-between"
-                                                        sx={{
-                                                            background: "#e2e8f0",
-                                                            p: 1,
-                                                            pl: 4,
-                                                            cursor: "pointer"
-                                                        }}
-                                                        onClick={() =>
-                                                            setExpandedLedgers(p =>
-                                                                p.includes(sKey)
-                                                                    ? p.filter(x => x !== sKey)
-                                                                    : [...p, sKey]
-                                                            )
-                                                        }
-                                                    >
-                                                        <Box display="flex" alignItems="center">
-                                                            {openSub ? <ExpandMoreIcon /> : <ChevronRightIcon />}
-                                                            <Typography ml={1}>{sub.name}</Typography>
-                                                        </Box>
+                                    return (
+                                        <Box mt={childAccountingGroupsCount > 0 ? 1 : 0}>
+                                            {directGroups.map((group: any) => {
+                                                const gKey = activeType + group.name;
+                                                return (
+                                                    <Box key={gKey} mb={1}>
+                                                        {group.subGroups.map((sub: any) => {
+                                                            const sKey = gKey + sub.name;
+                                                            const openSub = expandedLedgers.includes(sKey);
 
-                                                        <Box
-                                                            display="grid"
-                                                            gridTemplateColumns="160px 160px 220px"
-                                                            alignItems="center"
-                                                        >
-                                                            <Typography sx={{ textAlign: "right", pr: 3 }}>
-                                                                {renderFormattedAmount(sub.dr)}
-                                                            </Typography>
-
-                                                            <Typography sx={{ textAlign: "right", pr: 3 }}>
-                                                                {renderFormattedAmount(sub.cr)}
-                                                            </Typography>
-
-                                                            <Typography fontWeight={600} color={sub.balance >= 0 ? "green" : "red"} sx={{ textAlign: "right", pr: 3 }}>
-                                                                {renderFormattedAmount(Math.abs(sub.balance))} {sub.balance >= 0 ? "DR" : "CR"}
-                                                            </Typography>
-                                                        </Box>
-                                                    </Box>
-
-                                                    {/* 🔥 FINAL TABLE (LEVEL 3) */}
-                                                    {openSub && (
-                                                        <TableContainer
-                                                            component={Paper}
-                                                            sx={{
-                                                                ml: { xs: 2, md: 6 },
-                                                                mb: 1,
-                                                                maxHeight: 300,
-                                                                overflowX: "auto",
-                                                                overflowY: "auto",
-                                                                width: "calc(100% - 48px)",
-                                                            }}
-                                                        >
-                                                            <Table
-                                                                size="small"
-                                                                sx={{
-                                                                    minWidth: Math.max((enabledCols.length + 1) * 140, 800),
-                                                                    width: "max-content",
-                                                                    tableLayout: "auto",
-                                                                }}
-                                                            >
-                                                                {/* TABLE HEADER */}
-                                                                <TableHead>
-                                                                    <TableRow
+                                                            return (
+                                                                <Box key={sKey} mb={0.5}>
+                                                                    <Box
+                                                                        display="flex"
+                                                                        justifyContent="space-between"
                                                                         sx={{
-                                                                            position: "sticky",
-                                                                            top: 0,
-                                                                            background: "#f8fafc",
-                                                                            zIndex: 2,
+                                                                            background: "#e2e8f0",
+                                                                            p: 1,
+                                                                            pl: 2,
+                                                                            borderRadius: 1,
+                                                                            cursor: "pointer",
+                                                                            "&:hover": { bgcolor: "#cbd5e1" },
                                                                         }}
+                                                                        onClick={() =>
+                                                                            setExpandedLedgers((p) =>
+                                                                                p.includes(sKey)
+                                                                                    ? p.filter((x) => x !== sKey)
+                                                                                    : [...p, sKey]
+                                                                            )
+                                                                        }
                                                                     >
-                                                                        {/* S.NO */}
-                                                                        <TableCell
+                                                                        <Box display="flex" alignItems="center">
+                                                                            {openSub ? <ExpandMoreIcon /> : <ChevronRightIcon />}
+                                                                            <Typography ml={1} fontWeight={600} fontSize="0.84rem">
+                                                                                {sub.name}
+                                                                            </Typography>
+                                                                        </Box>
+
+                                                                        <Box
+                                                                            display="grid"
+                                                                            gridTemplateColumns="160px 160px 220px"
+                                                                            alignItems="center"
+                                                                        >
+                                                                            <Typography sx={{ textAlign: "right", pr: 3, fontSize: "0.84rem" }}>
+                                                                                {renderFormattedAmount(sub.dr)}
+                                                                            </Typography>
+
+                                                                            <Typography sx={{ textAlign: "right", pr: 3, fontSize: "0.84rem" }}>
+                                                                                {renderFormattedAmount(sub.cr)}
+                                                                            </Typography>
+
+                                                                            <Typography
+                                                                                fontWeight={600}
+                                                                                color={sub.balance >= 0 ? "green" : "red"}
+                                                                                sx={{ textAlign: "right", pr: 3, fontSize: "0.84rem" }}
+                                                                            >
+                                                                                {renderFormattedAmount(Math.abs(sub.balance))}{" "}
+                                                                                {sub.balance >= 0 ? "DR" : "CR"}
+                                                                            </Typography>
+                                                                        </Box>
+                                                                    </Box>
+
+                                                                    {openSub && (
+                                                                        <TableContainer
+                                                                            component={Paper}
+                                                                            elevation={0}
                                                                             sx={{
-                                                                                fontWeight: 700,
-                                                                                textTransform: "uppercase",
-                                                                                fontSize: "12px",
-                                                                                borderBottom: "2px solid #cbd5e1",
-                                                                                textAlign: "center",
-                                                                                width: 50,
-                                                                                background: "#f8fafc",
+                                                                                mt: 0.75,
+                                                                                mb: 1.25,
+                                                                                width: "100%",
+                                                                                maxHeight: 340,
+                                                                                overflow: "auto",
+                                                                                border: "1px solid #cbd5e1",
+                                                                                borderRadius: 1,
+                                                                                boxShadow: "0 1px 2px rgba(15, 23, 42, 0.05)",
                                                                             }}
                                                                         >
-                                                                            S.NO
-                                                                        </TableCell>
-
-                                                                        {enabledCols.map((col) => (
-                                                                            <TableCell
-                                                                                key={col.key}
+                                                                            <Table
+                                                                                size="small"
+                                                                                stickyHeader
                                                                                 sx={{
-                                                                                    fontWeight: 700,
-                                                                                    textTransform: "uppercase",
-                                                                                    fontSize: "12px",
-                                                                                    borderBottom: "2px solid #cbd5e1",
-                                                                                    textAlign:
-                                                                                        ["debit_amount", "credit_amount"].includes(col.key)
-                                                                                            ? "right"
-                                                                                            : "left",
-                                                                                    background: "#f8fafc",
-                                                                                    whiteSpace: "nowrap",
-                                                                                }}
-                                                                            >
-                                                                                {col.label}
-                                                                            </TableCell>
-                                                                        ))}
-                                                                    </TableRow>
-                                                                </TableHead>
-
-                                                                {/* TABLE BODY */}
-                                                                <TableBody>
-                                                                    {sub.ledgers.map((row: any, index: number) => (
-                                                                        <TableRow
-                                                                            key={`${row.pay_id}-${index}`}
-                                                                            hover
-                                                                        >
-                                                                            {/* S.NO */}
-                                                                            <TableCell
-                                                                                sx={{
-                                                                                    textAlign: "center",
-                                                                                    width: 50,
-                                                                                }}
-                                                                            >
-                                                                                {index + 1}
-                                                                            </TableCell>
-
-                                                                            {enabledCols.map((col) => (
-                                                                                <TableCell
-                                                                                    key={col.key}
-                                                                                    sx={{
-                                                                                        textAlign:
-                                                                                            ["debit_amount", "credit_amount"].includes(col.key)
-                                                                                                ? "right"
-                                                                                                : "left",
+                                                                                    width: "100%",
+                                                                                    minWidth: "max-content",
+                                                                                    tableLayout: "auto",
+                                                                                    borderCollapse: "separate",
+                                                                                    borderSpacing: 0,
+                                                                                    "& th, & td": {
+                                                                                        px: 1.5,
+                                                                                        py: 0.8,
+                                                                                        boxSizing: "border-box",
+                                                                                    },
+                                                                                    "& thead th": {
+                                                                                        bgcolor: "#f1f5f9",
+                                                                                        color: "#1E3A8A",
+                                                                                        fontWeight: 700,
+                                                                                        fontSize: "0.73rem",
+                                                                                        textTransform: "uppercase",
+                                                                                        borderRight: "1px solid #cbd5e1",
+                                                                                        borderBottom: "2px solid #cbd5e1",
                                                                                         whiteSpace: "nowrap",
-                                                                                    }}
-                                                                                >
-                                                                                    {col.key === "debit_amount"
-                                                                                        ? row.entryType === "DR"
-                                                                                            ? <>{renderFormattedAmount(row.amount)} DR</>
-                                                                                            : ""
+                                                                                    },
+                                                                                    "& thead th:last-of-type": {
+                                                                                        borderRight: "none",
+                                                                                    },
+                                                                                    "& tbody td": {
+                                                                                        fontSize: "0.78rem",
+                                                                                        borderRight: "1px solid #e2e8f0",
+                                                                                        borderBottom: "1px solid #cbd5e1",
+                                                                                    },
+                                                                                    "& tbody td:last-of-type": {
+                                                                                        borderRight: "none",
+                                                                                    },
+                                                                                }}
+                                                                            >
+                                                                                <TableHead>
+                                                                                    <TableRow>
+                                                                                        <TableCell
+                                                                                            sx={{
+                                                                                                textAlign: "center",
+                                                                                                width: 60,
+                                                                                            }}
+                                                                                        >
+                                                                                            S.NO
+                                                                                        </TableCell>
 
-                                                                                        : col.key === "credit_amount"
-                                                                                            ? row.entryType === "CR"
-                                                                                                ? <>{renderFormattedAmount(row.amount)} CR</>
-                                                                                                : ""
+                                                                                        {enabledCols.map((col) => (
+                                                                                            <TableCell
+                                                                                                key={col.key}
+                                                                                                sx={{
+                                                                                                    textAlign:
+                                                                                                        ["debit_amount", "credit_amount"].includes(col.key)
+                                                                                                            ? "right"
+                                                                                                            : "left",
+                                                                                                }}
+                                                                                            >
+                                                                                                {col.label}
+                                                                                            </TableCell>
+                                                                                        ))}
+                                                                                    </TableRow>
+                                                                                </TableHead>
 
-                                                                                            : col.key === "payment_date"
-                                                                                                ? dayjs(row[col.key]).format(
-                                                                                                    "DD-MM-YYYY"
-                                                                                                )
-                                                                                                : row[col.key]}
-                                                                                </TableCell>
-                                                                            ))}
-                                                                        </TableRow>
-                                                                    ))}
-                                                                </TableBody>
-                                                            </Table>
-                                                        </TableContainer>
-                                                    )}
+                                                                                <TableBody>
+                                                                                    {sub.ledgers.map((row: any, index: number) => (
+                                                                                        <TableRow
+                                                                                            key={`${row.pay_id}-${index}`}
+                                                                                            hover
+                                                                                            sx={{
+                                                                                                bgcolor: index % 2 === 0 ? "#ffffff" : "#f8fafc",
+                                                                                                "&:hover": { bgcolor: "#eff6ff" },
+                                                                                            }}
+                                                                                        >
+                                                                                            <TableCell sx={{ textAlign: "center", width: 60, fontWeight: 600, color: "#64748b" }}>
+                                                                                                {index + 1}
+                                                                                            </TableCell>
 
-                                                </Box>
-                                            );
-                                        })}
-
-                                    </Box>
-                                );
-                            })}
-
-                            {/* LOADING */}
-                            {loading && (
-                                <Box textAlign="center" mt={2}>
-                                    <CircularProgress size={25} />
-                                </Box>
-                            )}
+                                                                                            {enabledCols.map((col) => (
+                                                                                                <TableCell
+                                                                                                    key={col.key}
+                                                                                                    sx={{
+                                                                                                        textAlign:
+                                                                                                            ["debit_amount", "credit_amount"].includes(col.key)
+                                                                                                                ? "right"
+                                                                                                                : "left",
+                                                                                                        fontWeight:
+                                                                                                            ["debit_amount", "credit_amount"].includes(col.key)
+                                                                                                                ? 700
+                                                                                                                : 400,
+                                                                                                        color:
+                                                                                                            col.key === "debit_amount"
+                                                                                                                ? "green"
+                                                                                                                : col.key === "credit_amount"
+                                                                                                                    ? "red"
+                                                                                                                    : "inherit",
+                                                                                                        whiteSpace: col.key === "remarks" ? "normal" : "nowrap",
+                                                                                                        minWidth: col.key === "remarks" ? 240 : undefined,
+                                                                                                    }}
+                                                                                                >
+                                                                                                    {col.key === "debit_amount"
+                                                                                                        ? row.entryType === "DR"
+                                                                                                            ? <>{renderFormattedAmount(row.amount)} DR</>
+                                                                                                            : ""
+                                                                                                        : col.key === "credit_amount"
+                                                                                                            ? row.entryType === "CR"
+                                                                                                                ? <>{renderFormattedAmount(row.amount)} CR</>
+                                                                                                                : ""
+                                                                                                            : col.key === "payment_date"
+                                                                                                                ? dayjs(row[col.key]).format("DD-MM-YYYY")
+                                                                                                                : row[col.key]}
+                                                                                                </TableCell>
+                                                                                            ))}
+                                                                                        </TableRow>
+                                                                                    ))}
+                                                                                </TableBody>
+                                                                            </Table>
+                                                                        </TableContainer>
+                                                                    )}
+                                                                </Box>
+                                                            );
+                                                        })}
+                                                    </Box>
+                                                );
+                                            })}
+                                        </Box>
+                                    );
+                                }}
+                            />
                         </Box>
-                    )}
+
+                        {/* LOADING */}
+                        {loading && (
+                            <Box textAlign="center" mt={2}>
+                                <CircularProgress size={25} />
+                            </Box>
+                        )}
+                    </Box>
 
                 </Box>
             </AppLayout>

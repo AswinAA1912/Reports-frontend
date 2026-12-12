@@ -435,60 +435,84 @@ const TurnoverRatioReport: React.FC = () => {
     const primaryGroupKey = groupBy[0] || "";
 
     const groupedRows = useMemo(() => {
-        if (!primaryGroupKey) return [];
+        if (groupBy.length === 0) return [];
 
-        const map = new Map<string, TurnoverRatioRow[]>();
-        filteredAndSortedData.forEach((item) => {
-            const groupVal = String((item as any)[primaryGroupKey] ?? "").trim() || "Ungrouped";
-            if (!map.has(groupVal)) map.set(groupVal, []);
-            map.get(groupVal)!.push(item);
-        });
+        const buildNodes = (
+            sourceItems: TurnoverRatioRow[],
+            levelIndex: number,
+            parentKey: string
+        ): any[] => {
+            const key = groupBy[levelIndex];
+            if (!key) return [];
 
-        return Array.from(map.entries())
-            .map(([groupValue, items]) => {
-                const y1 = items.reduce((s, r) => s + r.Y1, 0);
-                const m6 = items.reduce((s, r) => s + r.M6, 0);
-                const m2 = items.reduce((s, r) => s + r.M2, 0);
-                const lm = items.reduce((s, r) => s + r.LM, 0);
-                const m3 = items.reduce((s, r) => s + r.M3, 0);
-                const m9 = items.reduce((s, r) => s + r.M9, 0);
-                const totalCurrentStock = items.reduce(
-                    (s, r) => s + (r.Bal_Qty > 0 ? r.Bal_Qty : 0),
-                    0
-                );
-                const availableDays = calculateStockAvailableDays(
-                    { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Bal_Qty: totalCurrentStock },
-                    enabledSalesKeys,
-                    salesDivisor ?? 30
-                );
-                const statusInfo = getStockStatusInfo(availableDays);
+            const map = new Map<string, TurnoverRatioRow[]>();
+            sourceItems.forEach((item) => {
+                const rawVal = (item as any)[key];
+                const groupVal =
+                    rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== ""
+                        ? String(rawVal).trim()
+                        : "Ungrouped";
+                if (!map.has(groupVal)) map.set(groupVal, []);
+                map.get(groupVal)!.push(item);
+            });
 
-                const groupObj: Record<string, any> = {
-                    groupValue,
-                    items,
-                    Y1: y1,
-                    M6: m6,
-                    M2: m2,
-                    LM: lm,
-                    M3: m3,
-                    M9: m9,
-                    Total_Qty: items.reduce((s, r) => s + r.Total_Qty, 0),
-                    Bal_Qty: totalCurrentStock,
-                    Stock_Available_Days: availableDays,
-                    Stock_Status: statusInfo.stockStatus,
-                    Management_Action: statusInfo.managementAction,
-                    Status: `${statusInfo.stockStatus} - ${statusInfo.managementAction}`,
-                };
-                derivedColumns.forEach((def) => {
-                    groupObj[def.id] = items.reduce(
-                        (s, r) => s + (Number((r as any)[def.id]) || 0),
+            return Array.from(map.entries())
+                .map(([groupValue, items]) => {
+                    const y1 = items.reduce((s, r) => s + r.Y1, 0);
+                    const m6 = items.reduce((s, r) => s + r.M6, 0);
+                    const m2 = items.reduce((s, r) => s + r.M2, 0);
+                    const lm = items.reduce((s, r) => s + r.LM, 0);
+                    const m3 = items.reduce((s, r) => s + r.M3, 0);
+                    const m9 = items.reduce((s, r) => s + r.M9, 0);
+                    const totalCurrentStock = items.reduce(
+                        (s, r) => s + (r.Bal_Qty > 0 ? r.Bal_Qty : 0),
                         0
                     );
-                });
-                return groupObj;
-            })
-            .sort((a, b) => a.groupValue.localeCompare(b.groupValue));
-    }, [filteredAndSortedData, primaryGroupKey, enabledSalesKeys]);
+                    const availableDays = calculateStockAvailableDays(
+                        { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Bal_Qty: totalCurrentStock },
+                        enabledSalesKeys,
+                        salesDivisor ?? 30
+                    );
+                    const statusInfo = getStockStatusInfo(availableDays);
+                    const nodeKey = parentKey ? `${parentKey}__${key}:${groupValue}` : `${key}:${groupValue}`;
+                    const children =
+                        levelIndex + 1 < groupBy.length
+                            ? buildNodes(items, levelIndex + 1, nodeKey)
+                            : [];
+
+                    const groupObj: Record<string, any> = {
+                        nodeKey,
+                        groupKey: key,
+                        groupValue,
+                        itemCount: items.length,
+                        items,
+                        children,
+                        Y1: y1,
+                        M6: m6,
+                        M2: m2,
+                        LM: lm,
+                        M3: m3,
+                        M9: m9,
+                        Total_Qty: items.reduce((s, r) => s + r.Total_Qty, 0),
+                        Bal_Qty: totalCurrentStock,
+                        Stock_Available_Days: availableDays,
+                        Stock_Status: statusInfo.stockStatus,
+                        Management_Action: statusInfo.managementAction,
+                        Status: `${statusInfo.stockStatus} - ${statusInfo.managementAction}`,
+                    };
+                    derivedColumns.forEach((def) => {
+                        groupObj[def.id] = items.reduce(
+                            (s, r) => s + (Number((r as any)[def.id]) || 0),
+                            0
+                        );
+                    });
+                    return groupObj;
+                })
+                .sort((a, b) => a.groupValue.localeCompare(b.groupValue));
+        };
+
+        return buildNodes(filteredAndSortedData, 0, "");
+    }, [filteredAndSortedData, groupBy, enabledSalesKeys, salesDivisor, derivedColumns]);
 
     const grandTotals = useMemo(() => {
         const y1 = filteredAndSortedData.reduce((s, r) => s + r.Y1, 0);
@@ -1016,79 +1040,102 @@ const TurnoverRatioReport: React.FC = () => {
 
                                     {primaryGroupKey ? (
                                         paginatedGroupedRows.length > 0 ? (
-                                            paginatedGroupedRows.map((grp, gIdx) => {
-                                                const isExpanded = Boolean(expandedGroups[grp.groupValue]);
-                                                return (
-                                                    <React.Fragment key={grp.groupValue + gIdx}>
-                                                        <TableRow
-                                                            onClick={() =>
-                                                                setExpandedGroups((prev) => ({
-                                                                    ...prev,
-                                                                    [grp.groupValue]: !prev[grp.groupValue],
-                                                                }))
-                                                            }
-                                                            sx={{
-                                                                backgroundColor: "#E2E8F0",
-                                                                cursor: "pointer",
-                                                                "&:hover": { backgroundColor: "#CBD5E1" },
-                                                            }}
-                                                        >
-                                                            <TableCell sx={{ fontWeight: 700, color: "#1E3A8A" }}>
-                                                                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-                                                                    {isExpanded ? (
-                                                                        <ExpandMoreIcon sx={{ fontSize: 16 }} />
-                                                                    ) : (
-                                                                        <ChevronRightIcon sx={{ fontSize: 16 }} />
-                                                                    )}
-                                                                    {(page - 1) * rowsPerPage + gIdx + 1}
-                                                                </Box>
-                                                            </TableCell>
-                                                            {enabledColumns.map((col) => (
-                                                                <TableCell
-                                                                    key={col.key}
-                                                                    align={col.key === "Status" ? "center" : col.isNumeric ? "right" : "left"}
-                                                                    sx={{ fontWeight: 700, color: "#1E3A8A" }}
-                                                                >
-                                                                    {col.key === primaryGroupKey
-                                                                        ? `${grp.groupValue} (${grp.items.length})`
-                                                                        : col.key === "Status"
-                                                                            ? renderStatusCell(grp.Stock_Available_Days)
-                                                                            : col.isNumeric
-                                                                                ? formatNumber(
-                                                                                    (grp as any)[col.key] ?? 0,
-                                                                                    col.key === "Stock_Available_Days" ? 0 : 2
-                                                                                )
-                                                                                : ""}
-                                                                </TableCell>
-                                                            ))}
-                                                        </TableRow>
+                                            (() => {
+                                                const renderGroupNodes = (
+                                                    nodes: any[],
+                                                    levelIndex: number,
+                                                    snoPrefix: string
+                                                ): React.ReactNode =>
+                                                    nodes.map((grp, gIdx) => {
+                                                        const isExpanded = Boolean(expandedGroups[grp.nodeKey]);
+                                                        const displaySno =
+                                                            levelIndex === 0
+                                                                ? String((page - 1) * rowsPerPage + gIdx + 1)
+                                                                : `${snoPrefix}.${gIdx + 1}`;
+                                                        const bgColors = ["#E2E8F0", "#EDF2F7", "#F1F5F9"];
 
-                                                        {isExpanded &&
-                                                            grp.items.map((item: TurnoverRatioRow, idx: number) => (
-                                                                <TableRow key={String(item.Product_Id) + idx} hover>
-                                                                    <TableCell sx={{ pl: 3, color: "#64748b" }}>
-                                                                        {idx + 1}
+                                                        return (
+                                                            <React.Fragment key={grp.nodeKey}>
+                                                                <TableRow
+                                                                    onClick={() =>
+                                                                        setExpandedGroups((prev) => ({
+                                                                            ...prev,
+                                                                            [grp.nodeKey]: !prev[grp.nodeKey],
+                                                                        }))
+                                                                    }
+                                                                    sx={{
+                                                                        backgroundColor: bgColors[levelIndex] || "#F1F5F9",
+                                                                        cursor: "pointer",
+                                                                        "&:hover": { backgroundColor: "#CBD5E1" },
+                                                                    }}
+                                                                >
+                                                                    <TableCell
+                                                                        sx={{
+                                                                            fontWeight: 700,
+                                                                            color: "#1E3A8A",
+                                                                            pl: 1 + levelIndex * 2,
+                                                                        }}
+                                                                    >
+                                                                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                                                                            {isExpanded ? (
+                                                                                <ExpandMoreIcon sx={{ fontSize: 16 }} />
+                                                                            ) : (
+                                                                                <ChevronRightIcon sx={{ fontSize: 16 }} />
+                                                                            )}
+                                                                            {displaySno}
+                                                                        </Box>
                                                                     </TableCell>
                                                                     {enabledColumns.map((col) => (
                                                                         <TableCell
                                                                             key={col.key}
                                                                             align={col.key === "Status" ? "center" : col.isNumeric ? "right" : "left"}
+                                                                            sx={{ fontWeight: 700, color: "#1E3A8A" }}
                                                                         >
-                                                                            {col.key === "Status"
-                                                                                ? renderStatusCell(item.Stock_Available_Days)
-                                                                                : col.isNumeric
-                                                                                    ? formatNumber(
-                                                                                        (item as any)[col.key] ?? 0,
-                                                                                        col.key === "Stock_Available_Days" ? 0 : 2
-                                                                                    )
-                                                                                    : (item as any)[col.key] || "-"}
+                                                                            {col.key === grp.groupKey
+                                                                                ? `${grp.groupValue} (${grp.itemCount})`
+                                                                                : col.key === "Status"
+                                                                                    ? renderStatusCell(grp.Stock_Available_Days)
+                                                                                    : col.isNumeric
+                                                                                        ? formatNumber(
+                                                                                            (grp as any)[col.key] ?? 0,
+                                                                                            col.key === "Stock_Available_Days" ? 0 : 2
+                                                                                        )
+                                                                                        : ""}
                                                                         </TableCell>
                                                                     ))}
                                                                 </TableRow>
-                                                            ))}
-                                                    </React.Fragment>
-                                                );
-                                            })
+
+                                                                {isExpanded &&
+                                                                    (grp.children && grp.children.length > 0
+                                                                        ? renderGroupNodes(grp.children, levelIndex + 1, displaySno)
+                                                                        : grp.items.map((item: TurnoverRatioRow, idx: number) => (
+                                                                            <TableRow key={`${grp.nodeKey}-${item.Product_Id}-${idx}`} hover>
+                                                                                <TableCell sx={{ pl: 2 + (levelIndex + 1) * 2, color: "#64748b" }}>
+                                                                                    {idx + 1}
+                                                                                </TableCell>
+                                                                                {enabledColumns.map((col) => (
+                                                                                    <TableCell
+                                                                                        key={col.key}
+                                                                                        align={col.key === "Status" ? "center" : col.isNumeric ? "right" : "left"}
+                                                                                    >
+                                                                                        {col.key === "Status"
+                                                                                            ? renderStatusCell(item.Stock_Available_Days)
+                                                                                            : col.isNumeric
+                                                                                                ? formatNumber(
+                                                                                                    (item as any)[col.key] ?? 0,
+                                                                                                    col.key === "Stock_Available_Days" ? 0 : 2
+                                                                                                )
+                                                                                                : (item as any)[col.key] || "-"}
+                                                                                    </TableCell>
+                                                                                ))}
+                                                                            </TableRow>
+                                                                        )))}
+                                                            </React.Fragment>
+                                                        );
+                                                    });
+
+                                                return renderGroupNodes(paginatedGroupedRows, 0, "");
+                                            })()
                                         ) : (
                                             <TableRow>
                                                 <TableCell

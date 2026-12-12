@@ -68,7 +68,7 @@ const PendingInvoiceReport: React.FC = () => {
     const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
     const [groupMode, setGroupMode] = useState<"withGroup" | "withoutGroup">("withGroup");
     const [tempGroupMode, setTempGroupMode] = useState<"withGroup" | "withoutGroup">("withGroup");
-    
+
     const [selectedAccountNames, setSelectedAccountNames] = useState<string[] | undefined>(undefined);
     const [accountFilterAnchor, setAccountFilterAnchor] = useState<null | HTMLElement>(null);
 

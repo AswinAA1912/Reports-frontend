@@ -19,10 +19,10 @@ import {
     Menu,
     Switch,
     Tooltip,
+    ToggleButton,
+    ToggleButtonGroup,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
-import ChevronRightIcon from "@mui/icons-material/ChevronRight";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
 import SettingsIcon from "@mui/icons-material/Settings";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
@@ -221,12 +221,10 @@ const ConversionReport: React.FC = () => {
     const [rowsPerPage, setRowsPerPage] = useState<number>(100);
     const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
-    // Row Item Expansion State (toggled via S.No arrow)
-    const [expandedEntryIds, setExpandedEntryIds] = useState<Record<string, boolean>>({});
-
-    // Modal Popup State for Staff Info Details (triggered on row click)
+    // Modal Popup State for Item Details & Staff Info (triggered on row click)
     const [selectedEntry, setSelectedEntry] = useState<ConversionExpandedRow | null>(null);
     const [dialogOpen, setDialogOpen] = useState<boolean>(false);
+    const [popupTab, setPopupTab] = useState<"items" | "staff">("items");
     const [staffData, setStaffData] = useState<ConversionStaffAndAssetData | null>(null);
     const [popupLoading, setPopupLoading] = useState<boolean>(false);
 
@@ -322,21 +320,11 @@ const ConversionReport: React.FC = () => {
         setFilterAnchor(e.currentTarget);
     };
 
-    const handleToggleExpandEntry = (
-        e: React.MouseEvent,
-        entryId: string
-    ) => {
-        e.stopPropagation();
-        setExpandedEntryIds((prev) => ({
-            ...prev,
-            [entryId]: !prev[entryId],
-        }));
-    };
-
     const handleRowClick = (row: ConversionExpandedRow) => {
         setSelectedEntry(row);
         setPopupLoading(false);
         setStaffData(buildConversionStaffAndAsset(row));
+        setPopupTab("items");
         setDialogOpen(true);
     };
 
@@ -409,29 +397,6 @@ const ConversionReport: React.FC = () => {
                     row.staffManHours,
                     row.assetsDurations,
                 ]);
-                if (expandedEntryIds[row.id]) {
-                    row.items.forEach((it) => {
-                        data.push([
-                            "",
-                            "",
-                            "",
-                            "",
-                            it.consumption ?? "",
-                            it.from ?? "",
-                            it.cTonnage ?? "",
-                            it.productions ?? "",
-                            it.to ?? "",
-                            it.pTonnage ?? "",
-                            "",
-                            "",
-                            "",
-                            "",
-                            it.staffInvolved ?? "",
-                            "",
-                            "",
-                        ]);
-                    });
-                }
             });
             exportToExcel("Conversion Report (Productions)", headers, data);
         }
@@ -931,7 +896,6 @@ const ConversionReport: React.FC = () => {
 
                                 <TableBody>
                                     {paginatedExpandedRows.map((row, idx) => {
-                                        const isRowExpanded = Boolean(expandedEntryIds[row.id]);
                                         const displaySno = (page - 1) * rowsPerPage + idx + 1;
                                         const hasNarration = Boolean(
                                             row.narration &&
@@ -945,11 +909,7 @@ const ConversionReport: React.FC = () => {
                                                     onClick={() => handleRowClick(row)}
                                                     sx={{
                                                         cursor: "pointer",
-                                                        bgcolor: isRowExpanded
-                                                            ? "#eff6ff"
-                                                            : idx % 2 === 0
-                                                                ? "#ffffff"
-                                                                : "#f8fafc",
+                                                        bgcolor: idx % 2 === 0 ? "#ffffff" : "#f8fafc",
                                                         "&:hover": { bgcolor: "#eff6ff" },
                                                         ...(hasNarration
                                                             ? {
@@ -973,21 +933,7 @@ const ConversionReport: React.FC = () => {
                                                                         py: 0.8,
                                                                     }}
                                                                 >
-                                                                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}>
-                                                                        <IconButton
-                                                                            size="small"
-                                                                            aria-label={`Expand row ${displaySno}`}
-                                                                            onClick={(e) => handleToggleExpandEntry(e, row.id)}
-                                                                            sx={{ p: 0.25 }}
-                                                                        >
-                                                                            {isRowExpanded ? (
-                                                                                <ExpandMoreIcon fontSize="small" />
-                                                                            ) : (
-                                                                                <ChevronRightIcon fontSize="small" />
-                                                                            )}
-                                                                        </IconButton>
-                                                                        <span>{displaySno}</span>
-                                                                    </Box>
+                                                                    {displaySno}
                                                                 </TableCell>
                                                             );
                                                         }
@@ -1065,11 +1011,7 @@ const ConversionReport: React.FC = () => {
                                                         onClick={() => handleRowClick(row)}
                                                         sx={{
                                                             cursor: "pointer",
-                                                            bgcolor: isRowExpanded
-                                                                ? "#eff6ff"
-                                                                : idx % 2 === 0
-                                                                    ? "#ffffff"
-                                                                    : "#f8fafc",
+                                                            bgcolor: idx % 2 === 0 ? "#ffffff" : "#f8fafc",
                                                             "&:hover": { bgcolor: "#eff6ff" },
                                                         }}
                                                     >
@@ -1093,36 +1035,6 @@ const ConversionReport: React.FC = () => {
                                                         </TableCell>
                                                     </TableRow>
                                                 )}
-
-                                                {isRowExpanded &&
-                                                    row.items.map((item, itemIdx) => (
-                                                        <TableRow
-                                                            key={`${row.id}-item-${itemIdx}`}
-                                                            onClick={() => handleRowClick(row)}
-                                                            sx={{
-                                                                cursor: "pointer",
-                                                                bgcolor: "#f1f5f9",
-                                                                "&:hover": { bgcolor: "#e2e8f0" },
-                                                            }}
-                                                        >
-                                                            {enabledExpandedColumns.map((col) => {
-                                                                const itemVal = (item as any)[col.key];
-                                                                return (
-                                                                    <TableCell
-                                                                        key={col.key}
-                                                                        align={col.align}
-                                                                        sx={{
-                                                                            fontSize: "0.74rem",
-                                                                            fontWeight: col.key === "staffInvolved" ? 600 : 400,
-                                                                            py: 0.6,
-                                                                        }}
-                                                                    >
-                                                                        {itemVal !== undefined && itemVal !== null ? String(itemVal) : ""}
-                                                                    </TableCell>
-                                                                );
-                                                            })}
-                                                        </TableRow>
-                                                    ))}
                                             </React.Fragment>
                                         );
                                     })}
@@ -1252,19 +1164,32 @@ const ConversionReport: React.FC = () => {
                 )}
             </Box>
 
-            {/* ================= 3. STAFF INFO DETAILS POPUP (Image 3) ================= */}
+            {/* ================= 3. ITEM DETAILS & STAFF INFO POPUP ================= */}
             <Dialog
                 open={dialogOpen}
                 onClose={() => setDialogOpen(false)}
-                maxWidth="md"
+                maxWidth={false}
                 fullWidth
-                PaperProps={{ sx: { borderRadius: 2, minHeight: 460 } }}
+                PaperProps={{
+                    sx: {
+                        borderRadius: 2,
+                        minHeight: 650,
+                        height: "92vh",
+                        maxHeight: "92vh",
+                        width: "96vw",
+                        maxWidth: 1460,
+                        display: "flex",
+                        flexDirection: "column",
+                    },
+                }}
             >
                 <DialogTitle
                     sx={{
                         display: "flex",
                         justifyContent: "space-between",
                         alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: 1.5,
                         bgcolor: "#f8fafc",
                         py: 1.2,
                         borderBottom: borderStyle,
@@ -1273,15 +1198,60 @@ const ConversionReport: React.FC = () => {
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                         <BadgeOutlinedIcon sx={{ color: themeNavy }} />
                         <Typography sx={{ fontWeight: 800, color: themeNavy, fontSize: "1rem" }}>
-                            Staff Info Details: {selectedEntry?.vchNo} ({selectedEntry?.voucher})
+                            {popupTab === "items" ? "Item Details" : "Staff Info Details"}: {selectedEntry?.vchNo} ({selectedEntry?.voucher})
                         </Typography>
                     </Box>
-                    <IconButton size="small" aria-label="Close" onClick={() => setDialogOpen(false)}>
-                        <CloseIcon fontSize="small" />
-                    </IconButton>
+
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
+                        <ToggleButtonGroup
+                            size="small"
+                            exclusive
+                            value={popupTab}
+                            onChange={(_, val) => {
+                                if (val) setPopupTab(val);
+                            }}
+                            sx={{
+                                bgcolor: "#e2e8f0",
+                                borderRadius: 1.5,
+                                p: 0.3,
+                                "& .MuiToggleButton-root": {
+                                    textTransform: "none",
+                                    fontWeight: 700,
+                                    fontSize: "0.78rem",
+                                    px: 1.75,
+                                    py: 0.45,
+                                    border: "none",
+                                    borderRadius: "6px !important",
+                                    color: "#475569",
+                                    "&.Mui-selected": {
+                                        bgcolor: themeNavy,
+                                        color: "#ffffff",
+                                        "&:hover": { bgcolor: "#1e40af" },
+                                    },
+                                },
+                            }}
+                        >
+                            <ToggleButton value="items">Item Details</ToggleButton>
+                            <ToggleButton value="staff">Staff Info</ToggleButton>
+                        </ToggleButtonGroup>
+
+                        <IconButton size="small" aria-label="Close" onClick={() => setDialogOpen(false)}>
+                            <CloseIcon fontSize="small" />
+                        </IconButton>
+                    </Box>
                 </DialogTitle>
 
-                <DialogContent sx={{ p: 2.5, pt: "24px !important", bgcolor: "#f1f5f9" }}>
+                <DialogContent
+                    sx={{
+                        p: 2.5,
+                        pt: "24px !important",
+                        bgcolor: "#f1f5f9",
+                        flex: 1,
+                        minHeight: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                    }}
+                >
                     {popupLoading ? (
                         <Box
                             sx={{
@@ -1293,6 +1263,133 @@ const ConversionReport: React.FC = () => {
                         >
                             <CircularProgress size={30} />
                         </Box>
+                    ) : popupTab === "items" ? (
+                        <Paper
+                            sx={{
+                                border: borderStyle,
+                                borderRadius: 1.5,
+                                overflow: "hidden",
+                                bgcolor: "#ffffff",
+                                flex: 1,
+                                minHeight: 0,
+                                display: "flex",
+                                flexDirection: "column",
+                            }}
+                        >
+                            <TableContainer sx={{ flex: 1, minHeight: 0 }}>
+                                <Table
+                                    size="small"
+                                    stickyHeader
+                                    sx={{
+                                        "& thead tr:first-of-type th": {
+                                            bgcolor: themeNavy,
+                                            color: "#ffffff",
+                                            fontWeight: 700,
+                                            fontSize: "0.76rem",
+                                            py: 0.9,
+                                            borderRight: "1px solid rgba(255, 255, 255, 0.22)",
+                                            top: 0,
+                                            zIndex: 3,
+                                        },
+                                        "& thead tr:first-of-type th:last-of-type": {
+                                            borderRight: "none",
+                                        },
+                                        "& thead tr:nth-of-type(2) th": {
+                                            bgcolor: "#eff6ff",
+                                            color: themeNavy,
+                                            fontWeight: 800,
+                                            fontSize: "0.78rem",
+                                            py: 0.75,
+                                            borderRight: "1px solid #cbd5e1",
+                                            borderBottom: "2px solid #94a3b8",
+                                            top: 34,
+                                            zIndex: 2,
+                                        },
+                                        "& thead tr:nth-of-type(2) th:last-of-type": {
+                                            borderRight: "none",
+                                        },
+                                        "& tbody td": {
+                                            fontSize: "0.78rem",
+                                            py: 0.75,
+                                            borderRight: "1px solid #e2e8f0",
+                                            borderBottom: "1px solid #cbd5e1",
+                                        },
+                                        "& tbody td:last-of-type": {
+                                            borderRight: "none",
+                                        },
+                                    }}
+                                >
+                                    <TableHead>
+                                        <TableRow>
+                                            <TableCell align="center" sx={{ width: 52 }}>#</TableCell>
+                                            <TableCell>Consumption</TableCell>
+                                            <TableCell>From</TableCell>
+                                            <TableCell align="right">C.Tonnage</TableCell>
+                                            <TableCell>Productions</TableCell>
+                                            <TableCell>To</TableCell>
+                                            <TableCell align="right">P.Tonnage</TableCell>
+                                            <TableCell>Staff Involved</TableCell>
+                                        </TableRow>
+                                        {selectedEntry && selectedEntry.items.length > 0 && (
+                                            <TableRow>
+                                                <TableCell colSpan={3}>
+                                                    Total ({selectedEntry.items.length} Rows)
+                                                </TableCell>
+                                                <TableCell align="right">
+                                                    {selectedEntry.cTonnage}
+                                                </TableCell>
+                                                <TableCell colSpan={2} />
+                                                <TableCell align="right">
+                                                    {selectedEntry.pTonnage}
+                                                </TableCell>
+                                                <TableCell />
+                                            </TableRow>
+                                        )}
+                                    </TableHead>
+                                    <TableBody>
+                                        {!selectedEntry || selectedEntry.items.length === 0 ? (
+                                            <TableRow>
+                                                <TableCell colSpan={8} align="center" sx={{ py: 4, color: "#64748b" }}>
+                                                    No item details available.
+                                                </TableCell>
+                                            </TableRow>
+                                        ) : (
+                                            selectedEntry.items.map((item, itemIdx) => (
+                                                <TableRow
+                                                    key={itemIdx}
+                                                    hover
+                                                    sx={{
+                                                        bgcolor: itemIdx % 2 === 0 ? "#ffffff" : "#f8fafc",
+                                                        "&:hover": { bgcolor: "#eff6ff" },
+                                                    }}
+                                                >
+                                                    <TableCell align="center" sx={{ fontWeight: 600, color: "#64748b" }}>
+                                                        {itemIdx + 1}
+                                                    </TableCell>
+                                                    <TableCell>{item.consumption || ""}</TableCell>
+                                                    <TableCell>{item.from || ""}</TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 700, color: themeNavy }}>
+                                                        {item.cTonnage !== undefined && item.cTonnage !== ""
+                                                            ? item.cTonnage
+                                                            : ""}
+                                                    </TableCell>
+                                                    <TableCell>{item.productions || ""}</TableCell>
+                                                    <TableCell>{item.to || ""}</TableCell>
+                                                    <TableCell align="right" sx={{ fontWeight: 700, color: themeNavy }}>
+                                                        {item.pTonnage !== undefined && item.pTonnage !== ""
+                                                            ? item.pTonnage
+                                                            : ""}
+                                                    </TableCell>
+                                                    <TableCell sx={{ fontWeight: 600 }}>
+                                                        {item.staffInvolved || ""}
+                                                    </TableCell>
+                                                </TableRow>
+                                            ))
+                                        )}
+                                    </TableBody>
+                                </Table>
+                            </TableContainer>
+                        </Paper>
                     ) : staffData ? (
                         <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
                             {/* General Info & Staff Info Row */}

@@ -65,6 +65,7 @@ import InwardActivity from "../reports/Purchase/InwardActivity";
 import ConversionReport from "../reports/Stock/ConversionReport";
 import TurnoverRatioReport from "../reports/Stock/turnoverRatioReport";
 import AccountingGroupAccordion from "../Components/AccountingGroupAccordion";
+import AccountingGrpPendingInvoiceReport from "../reports/Expenses/AccountingGrpPendingInvList";
 
 interface AppRoutingProps {
   setActiveCategory: (category: string) => void;
@@ -886,26 +887,20 @@ const AppRouting: React.FC<AppRoutingProps> = ({
             </RequireAuth>
           }
         />
+
         <Route
-          path="/inwardactivity"
+          path="/accountinggrpPendingInvList"
           element={
             <RequireAuth>
               <AppLayout fullWidth>
-                <InwardActivity />
+                <AccountingGrpPendingInvoiceReport />
               </AppLayout>
             </RequireAuth>
           }
         />
-        <Route
-          path="/inward-activity"
-          element={
-            <RequireAuth>
-              <AppLayout fullWidth>
-                <InwardActivity />
-              </AppLayout>
-            </RequireAuth>
-          }
-        />
+
+
+
 
         <Route
           path="/userRights"

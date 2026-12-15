@@ -83,8 +83,8 @@ export const onlineSalesReportLOLService = {
 };
 
 export const onlineSalesReportItemLOLService = {
-    getReportsItemLOL: (params?: {Fromdate?: string; Todate?: string; invoice_no?: string}) =>
-        axios.get<{ success: boolean; data: OnlineSalesReport[]}>(
+    getReportsItemLOL: (params?: { Fromdate?: string; Todate?: string; invoice_no?: string }) =>
+        axios.get<{ success: boolean; data: OnlineSalesReport[] }>(
             `${getBaseURL()}api/reports/externalAPI/onlineSalesReportItemLOL`,
             { params }
         )

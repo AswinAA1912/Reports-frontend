@@ -72,8 +72,16 @@ export interface PendingPurchaseOrderResponse {
     data: PendingPurchaseOrderItem[];
 }
 
+export interface PendingPurchaseOrderQueryParams {
+    Fromdate?: string;
+    Todate?: string;
+    Retailer_Id?: string | number;
+    Created_by?: string | number;
+    VoucherType?: string | number;
+}
+
 export const PendingPurchaseOrderReportService = {
-    getPendingPurchaseOrder: (params?: { Todate?: string }) =>
+    getPendingPurchaseOrder: (params?: PendingPurchaseOrderQueryParams) =>
         axios.get<{ success: boolean; data: PendingPurchaseOrderResponse | PendingPurchaseOrderItem[] }>(
             `${getBaseURL()}api/reports/externalAPI/pendingPurchaseOrder`,
             { params }
@@ -81,7 +89,7 @@ export const PendingPurchaseOrderReportService = {
 };
 
 export const PendingPurchaseOrderItemReportService = {
-    getPendingPurchaseOrderItem: (params?: { Todate?: string }) =>
+    getPendingPurchaseOrderItem: (params?: PendingPurchaseOrderQueryParams) =>
         axios.get<{ success: boolean; data: PendingPurchaseOrderResponse | PendingPurchaseOrderItem[] }>(
             `${getBaseURL()}api/reports/externalAPI/pendingPurchaseOrderItem`,
             { params }

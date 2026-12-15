@@ -93,7 +93,7 @@ import { OnlineSalesReportService, OnlineSalesReportItemService, onlineSalesRepo
 import { OnlinePurchaseReportService, OnlinePurchaseReportItemService } from "../services/OnlinePurchaseReport.service";
 import { SaleOrderReport, SaleOrderReportItem, PendingSaleOrderReport, PendingSaleOrderItemReport } from "../services/saleOrderReport.service";
 import { PurchaseOrderReport, PurchaseOrderReportItem } from "../services/purchaseOrderReport.service";
-import { PendingPurchaseOrderReportService, PendingPurchaseOrderItemReportService } from "../services/pendingPurchaseOrder.service";
+import { PendingPurchaseOrderReportService } from "../services/pendingPurchaseOrder.service";
 import {
     SalesExpenseDiffService,
     extractOnlineSalesCoolieDatasets,
@@ -1628,16 +1628,77 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
         exportTypes: ["Standard"],
         fetchData: async ({ to, mode, templateId }) => {
             const isExp = mode === "Expanded";
-            const service = isExp
-                ? PendingPurchaseOrderItemReportService.getPendingPurchaseOrderItem
-                : PendingPurchaseOrderReportService.getPendingPurchaseOrder;
-            const res = await service({ Todate: to });
+            const monthStart = dayjs().startOf("month").format("YYYY-MM-DD");
+            const res = await PendingPurchaseOrderReportService.getPendingPurchaseOrder({
+                Fromdate: monthStart,
+                Todate: to,
+            });
             const rawPayload = res.data?.data as any;
-            const rows = Array.isArray(rawPayload?.data)
+            const apiRowsRaw = Array.isArray(rawPayload?.data)
                 ? rawPayload.data
                 : Array.isArray(rawPayload)
-                ? rawPayload
-                : [];
+                    ? rawPayload
+                    : [];
+
+            const isPendingItem = (it: any) => {
+                const ordered = Number(it?.Bill_Qty ?? 0);
+                const arrived = Number(it?.inwardQuantity ?? 0);
+                const pendingInward =
+                    it?.pendingInwardQty !== undefined && it?.pendingInwardQty !== null
+                        ? Number(it.pendingInwardQty)
+                        : ordered - arrived;
+                return arrived < ordered || pendingInward > 0;
+            };
+
+            const isPendingPO = (po: any) => {
+                if (String(po?.statusGet ?? "").trim().toLowerCase() === "nill") return false;
+                const products = Array.isArray(po?.Products_List) ? po.Products_List : [];
+                if (products.length > 0) return products.some(isPendingItem);
+                const tripStatus = String(po?.tripStatusGet ?? "").trim().toLowerCase();
+                return tripStatus ? tripStatus !== "completed" : true;
+            };
+
+            const normalizePoRow = (row: any) => {
+                const {
+                    Products_List,
+                    Staff_Involved_List,
+                    ConvertedInvoice,
+                    tripDetails,
+                    tripMappings,
+                    parameters,
+                    tripAssigned,
+                    ...rest
+                } = row;
+                return {
+                    ...rest,
+                    invoice_no: row.invoice_no ?? row.Po_Inv_No ?? row.PO_No ?? row.PO_Id,
+                    Ledger_Date: row.Po_Date ?? row.PO_Date ?? row.Ledger_Date ?? row.Po_Inv_Date ?? row.Order_Date,
+                    Product_Name: row.Product_Name ?? row.Item_Name,
+                    Bal_Qty: row.Bal_Qty ?? row.pendingInwardQty ?? row.pendingInvoiceWeight,
+                };
+            };
+
+            const pendingOrders = apiRowsRaw.filter(isPendingPO);
+            let rows: any[] = [];
+            if (isExp) {
+                pendingOrders.forEach((po: any) => {
+                    const products = (Array.isArray(po.Products_List) ? po.Products_List : []).filter(isPendingItem);
+                    products.forEach((item: any) => {
+                        rows.push(normalizePoRow({ ...po, ...item }));
+                    });
+                });
+            } else {
+                rows = pendingOrders.map((po: any) => {
+                    const cnt = Array.isArray(po.Products_List)
+                        ? po.Products_List.filter(isPendingItem).length
+                        : (po.itemCount ?? po.Item_Count ?? 0);
+                    return {
+                        ...normalizePoRow(po),
+                        itemCount: cnt,
+                        Item_Count: cnt,
+                    };
+                });
+            }
 
             let templateCols: any[] = [];
             if (templateId && templateId !== "default") {
@@ -1664,8 +1725,8 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                     ? templateCols
                     : (isExp
                         ? [
-                            { key: "invoice_no", label: "Invoice No" },
                             { key: "Ledger_Date", label: "Ledger Date" },
+                            { key: "invoice_no", label: "Invoice No" },
                             { key: "Product_Name", label: "Product Name" },
                             { key: "Bill_Qty", label: "Bill Qty" },
                             { key: "Rate", label: "Rate" },
@@ -1673,8 +1734,8 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                             { key: "Retailer_Name", label: "Retailer Name" },
                         ]
                         : [
-                            { key: "invoice_no", label: "Invoice No" },
                             { key: "Ledger_Date", label: "Ledger Date" },
+                            { key: "invoice_no", label: "Invoice No" },
                             { key: "Retailer_Name", label: "Retailer Name" },
                             { key: "Item_Count", label: "Item Count" },
                             { key: "Total_Invoice_value", label: "Total Invoice Value" },
@@ -2186,8 +2247,8 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
             const list = Array.isArray(res.data?.data)
                 ? res.data.data
                 : Array.isArray(res.data)
-                ? res.data
-                : [];
+                    ? res.data
+                    : [];
             let rows = buildInwardActivityRows(list);
 
             let templateCols: any[] = INITIAL_INWARD_ACTIVITY_COLUMNS.map((c) => ({

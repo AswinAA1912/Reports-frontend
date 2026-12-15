@@ -52,20 +52,19 @@ import { CSS } from "@dnd-kit/utilities";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import {
     PendingPurchaseOrderReportService,
-    PendingPurchaseOrderItemReportService,
 } from "../../services/pendingPurchaseOrder.service";
 
 const ABSTRACT_DEFAULT_KEYS = [
-    "invoice_no",
     "Ledger_Date",
+    "invoice_no",
     "Retailer_Name",
     "itemCount",
     "Total_Invoice_value",
 ];
 
 const EXPANDED_DEFAULT_KEYS = [
-    "invoice_no",
     "Ledger_Date",
+    "invoice_no",
     "Product_Name",
     "Bill_Qty",
     "Rate",
@@ -184,9 +183,16 @@ const buildColumnsFromApi = (
         keySet.add("itemCount");
     }
 
-    const keys = Array.from(keySet);
+    const keys = Array.from(keySet).filter((key) =>
+        rows.every((r) => typeof r[key] !== "object" || r[key] === null)
+    );
 
-    return keys.map((key, index) => ({
+    const orderedKeys = [
+        ...defaults.filter((k) => keys.includes(k)),
+        ...keys.filter((k) => !defaults.includes(k)),
+    ];
+
+    return orderedKeys.map((key, index) => ({
         key,
         label:
             key === "invoice_no"
@@ -214,10 +220,57 @@ const buildColumnsFromApi = (
     }));
 };
 
+const NESTED_PO_KEYS = new Set([
+    "Products_List",
+    "Staff_Involved_List",
+    "ConvertedInvoice",
+    "tripDetails",
+    "tripMappings",
+    "parameters",
+    "tripAssigned",
+]);
+
+const stripNestedFields = (obj: Record<string, any>) => {
+    const out: Record<string, any> = {};
+    Object.keys(obj || {}).forEach((k) => {
+        if (NESTED_PO_KEYS.has(k)) return;
+        const val = obj[k];
+        if (Array.isArray(val) || (typeof val === "object" && val !== null)) return;
+        out[k] = val;
+    });
+    return out;
+};
+
+const isPendingItem = (it: any): boolean => {
+    const ordered = Number(it?.Bill_Qty ?? 0);
+    const arrived = Number(it?.inwardQuantity ?? 0);
+    const pendingInward =
+        it?.pendingInwardQty !== undefined && it?.pendingInwardQty !== null
+            ? Number(it.pendingInwardQty)
+            : ordered - arrived;
+    return arrived < ordered || pendingInward > 0;
+};
+
+const isPendingPO = (po: any): boolean => {
+    const products = Array.isArray(po?.Products_List) ? po.Products_List : [];
+    if (products.length > 0) {
+        return products.some(isPendingItem);
+    }
+    const tripStatus = String(po?.tripStatusGet ?? "").trim().toLowerCase();
+    if (tripStatus) {
+        return tripStatus !== "completed";
+    }
+    return true;
+};
+
 const normalizeRow = (row: any) => {
     const newRow: any = {};
 
     Object.keys(row).forEach((key) => {
+        if (NESTED_PO_KEYS.has(key)) return;
+        const val = row[key];
+        if (Array.isArray(val) || (typeof val === "object" && val !== null)) return;
+
         let newKey = key;
 
         if (key === "Item_Count") newKey = "itemCount";
@@ -225,8 +278,28 @@ const normalizeRow = (row: any) => {
             newKey = key.replace(/Reatailer/g, "Retailer");
         }
 
-        newRow[newKey] = row[key];
+        newRow[newKey] = val;
     });
+
+    if (newRow.invoice_no === undefined) {
+        newRow.invoice_no = row.Po_Inv_No ?? row.PO_No ?? row.PO_Id;
+    }
+    newRow.Ledger_Date =
+        row.Po_Date ?? row.PO_Date ?? row.Ledger_Date ?? row.Po_Inv_Date ?? row.Order_Date;
+    delete newRow.Po_Date;
+    delete newRow.PO_Date;
+    if (newRow.Product_Name === undefined && row.Item_Name !== undefined) {
+        newRow.Product_Name = row.Item_Name;
+    }
+    if (newRow.Bal_Qty === undefined) {
+        newRow.Bal_Qty = row.pendingInwardQty ?? row.pendingInvoiceWeight;
+    }
+    if (newRow.Amount === undefined && row.Total_Amount !== undefined) {
+        newRow.Amount = row.Total_Amount;
+    }
+    if (newRow.Total_Invoice_value === undefined && row.Total_Invoice_Value !== undefined) {
+        newRow.Total_Invoice_value = row.Total_Invoice_Value;
+    }
 
     return newRow;
 };
@@ -235,6 +308,7 @@ const normalizeRow = (row: any) => {
 
 const PendingPurchaseOrder: React.FC = () => {
     const today = dayjs().format("YYYY-MM-DD");
+    const monthStart = dayjs().startOf("month").format("YYYY-MM-DD");
     const { toggleMode, setToggleMode } = useToggleMode();
 
     /* ===== DATA ===== */
@@ -268,7 +342,7 @@ const PendingPurchaseOrder: React.FC = () => {
 
     /* ===== FILTERS ===== */
     const [filters, setFilters] = useState<FiltersMap>({
-        Date: { to: today },
+        Date: { from: monthStart, to: today },
         abstractColumnFilters: {},
         expandedColumnFilters: {},
     });
@@ -306,7 +380,7 @@ const PendingPurchaseOrder: React.FC = () => {
     });
 
     const [tempDateFilter, setTempDateFilter] = useState({
-        from: "",
+        from: monthStart,
         to: today,
     });
 
@@ -315,11 +389,6 @@ const PendingPurchaseOrder: React.FC = () => {
     /* ================= LOAD DATA ================= */
 
     useEffect(() => {
-        const service =
-            toggleMode === "Expanded"
-                ? PendingPurchaseOrderItemReportService.getPendingPurchaseOrderItem
-                : PendingPurchaseOrderReportService.getPendingPurchaseOrder;
-
         if (toggleMode === "Abstract" && abstractLoaded) {
             setLoading(false);
             return;
@@ -332,7 +401,8 @@ const PendingPurchaseOrder: React.FC = () => {
         let isCancelled = false;
         setLoading(true);
 
-        service({
+        PendingPurchaseOrderReportService.getPendingPurchaseOrder({
+            Fromdate: filters.Date.from || filters.Date.to,
             Todate: filters.Date.to,
         })
             .then((res) => {
@@ -345,21 +415,31 @@ const PendingPurchaseOrder: React.FC = () => {
                     ? rawPayload
                     : [];
 
-                const apiRows = apiRowsRaw.map(normalizeRow);
-
-                // Sort apiRows by Ledger_Date descending (Recent first)
-                apiRows.sort((a: any, b: any) => {
-                    const dateA = dayjs(a.Ledger_Date);
-                    const dateB = dayjs(b.Ledger_Date);
-                    if (!dateA.isValid()) return 1;
-                    if (!dateB.isValid()) return -1;
-                    return dateB.valueOf() - dateA.valueOf();
-                });
-
-                const cols = buildColumnsFromApi(apiRows, toggleMode);
+                const pendingOrders = apiRowsRaw.filter(isPendingPO);
 
                 if (toggleMode === "Expanded") {
-                    setExpandedRows(apiRows);
+                    const itemWiseRows: any[] = [];
+                    pendingOrders.forEach((po: any) => {
+                        const poScalar = stripNestedFields(po);
+                        const products = (Array.isArray(po.Products_List) ? po.Products_List : []).filter(
+                            isPendingItem
+                        );
+                        products.forEach((item: any) => {
+                            const itemScalar = stripNestedFields(item);
+                            itemWiseRows.push(normalizeRow({ ...poScalar, ...itemScalar }));
+                        });
+                    });
+
+                    itemWiseRows.sort((a: any, b: any) => {
+                        const dateA = dayjs(a.Ledger_Date);
+                        const dateB = dayjs(b.Ledger_Date);
+                        if (!dateA.isValid()) return 1;
+                        if (!dateB.isValid()) return -1;
+                        return dateB.valueOf() - dateA.valueOf();
+                    });
+
+                    const cols = buildColumnsFromApi(itemWiseRows, "Expanded");
+                    setExpandedRows(itemWiseRows);
 
                     let finalCols = cols;
                     if (templateConfig?.expanded?.length) {
@@ -372,7 +452,16 @@ const PendingPurchaseOrder: React.FC = () => {
                     setExpandedColumns(finalCols);
                     setExpandedLoaded(true);
                 } else {
-                    const abstractData = buildAbstractData(apiRows);
+                    const abstractInput = pendingOrders.map((po: any) =>
+                        normalizeRow({
+                            ...stripNestedFields(po),
+                            itemCount: Array.isArray(po.Products_List)
+                                ? po.Products_List.filter(isPendingItem).length
+                                : (po.itemCount ?? po.Item_Count ?? 0),
+                        })
+                    );
+
+                    const abstractData = buildAbstractData(abstractInput);
 
                     abstractData.sort((a: any, b: any) => {
                         const dateA = dayjs(a.Ledger_Date);
@@ -382,6 +471,7 @@ const PendingPurchaseOrder: React.FC = () => {
                         return dateB.valueOf() - dateA.valueOf();
                     });
 
+                    const cols = buildColumnsFromApi(abstractData, "Abstract");
                     setAbstractRows(abstractData);
 
                     let finalCols = cols;
@@ -413,6 +503,7 @@ const PendingPurchaseOrder: React.FC = () => {
         };
     }, [
         toggleMode,
+        filters.Date.from,
         filters.Date.to,
         templateConfig,
         abstractLoaded,
@@ -423,7 +514,7 @@ const PendingPurchaseOrder: React.FC = () => {
     useEffect(() => {
         setAbstractLoaded(false);
         setExpandedLoaded(false);
-    }, [filters.Date.to, templateConfig]);
+    }, [filters.Date.from, filters.Date.to, templateConfig]);
 
     const appliedGroupBy =
         toggleMode === "Expanded" ? expandedGrouping : abstractGrouping;
@@ -455,8 +546,11 @@ const PendingPurchaseOrder: React.FC = () => {
         return rawRows.filter((row) => {
             const statusCancel = String(row.Status_Cancel ?? "").trim().toLowerCase();
             const convertStatus = String(row.Convert_Status ?? "").trim().toLowerCase();
+            const statusGet = String(row.statusGet ?? "").trim().toLowerCase();
             const isCancelled =
-                statusCancel === "cancelled" || convertStatus === "cancelled";
+                statusCancel === "cancelled" ||
+                convertStatus === "cancelled" ||
+                statusGet === "nill";
 
             if (showCancelledOnly) {
                 if (!isCancelled) return false;
@@ -1104,6 +1198,7 @@ const PendingPurchaseOrder: React.FC = () => {
                             return;
                         }
                         const todayDate = dayjs().format("YYYY-MM-DD");
+                        const monthStartDate = dayjs().startOf("month").format("YYYY-MM-DD");
 
                         setIsEditTemplate(false);
                         setSelectedTemplateId(null);
@@ -1114,13 +1209,13 @@ const PendingPurchaseOrder: React.FC = () => {
                         setToggleMode("Abstract");
 
                         setFilters({
-                            Date: { to: todayDate },
+                            Date: { from: monthStartDate, to: todayDate },
                             abstractColumnFilters: {},
                             expandedColumnFilters: {},
                         });
 
                         setTempDateFilter({
-                            from: "",
+                            from: monthStartDate,
                             to: todayDate,
                         });
 
@@ -1199,14 +1294,36 @@ const PendingPurchaseOrder: React.FC = () => {
             />
             <ReportFilterDrawer
                 open={drawerOpen}
-                onToggle={() => setDrawerOpen((p) => !p)}
+                onToggle={() => {
+                    setDrawerOpen((p) => {
+                        if (!p) {
+                            setTempDateFilter({
+                                from: filters.Date.from || filters.Date.to,
+                                to: filters.Date.to,
+                            });
+                        }
+                        return !p;
+                    });
+                }}
                 onClose={() => setDrawerOpen(false)}
-                toDate={filters.Date.to}
-                onToDateChange={(v) =>
-                    setFilters((p) => ({ ...p, Date: { ...p.Date, to: v } }))
+                fromDate={tempDateFilter.from}
+                onFromDateChange={(v) =>
+                    setTempDateFilter((p) => ({ ...p, from: v }))
                 }
-                hideFromDate={true}
-                onApply={() => setDrawerOpen(false)}
+                toDate={tempDateFilter.to}
+                onToDateChange={(v) =>
+                    setTempDateFilter((p) => ({ ...p, to: v }))
+                }
+                onApply={() => {
+                    setFilters((p) => ({
+                        ...p,
+                        Date: {
+                            from: tempDateFilter.from || tempDateFilter.to,
+                            to: tempDateFilter.to,
+                        },
+                    }));
+                    setDrawerOpen(false);
+                }}
                 showSaleOrderStatusFilter={true}
                 orderStatusLabel="Purchase Order Status"
                 pendingOrderLabel="Pending Purchase Order"

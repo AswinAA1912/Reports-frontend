@@ -89,3 +89,33 @@ export const onlineSalesReportItemLOLService = {
             { params }
         )
 }
+
+export interface SalesInvoicePaidItem {
+    Do_Id?: string | number;
+    Do_Inv_No?: string;
+    invoice_no?: string;
+    Inv_No?: string;
+    Credit_Amt?: number | string;
+    Debit_Amt?: number | string;
+    Total_Invoice_value?: number | string;
+    Paid_Amount?: number | string;
+    paid_amount?: number | string;
+    Paid_Amt?: number | string;
+    Total_Paid?: number | string;
+    Receipt_Amount?: number | string;
+    Paid?: number | string;
+    Bal_Amount?: number | string;
+    Balance_Amount?: number | string;
+    Pending_Amount?: number | string;
+    Payment_Status?: string;
+    Status?: string;
+    [key: string]: any;
+}
+
+export const salesInvoicePaymentDetailsService = {
+    getPaidDetails: (params?: { fromDate?: string; toDate?: string }) =>
+        axios.get<{ success: boolean; data: SalesInvoicePaidItem[] }>(
+            `${getBaseURL()}api/reports/externalAPI/SalesReportPaymentDetails`,
+            { params }
+        ),
+};

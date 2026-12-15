@@ -66,6 +66,8 @@ import { toast } from "react-toastify";
 import {
     onlineSalesReportLOLService,
     onlineSalesReportItemLOLService,
+    salesInvoicePaymentDetailsService,
+    SalesInvoicePaidItem,
 } from "../../services/OnlineSalesReport.service";
 import { lollosColumnsService, LolLosColumn } from "../../services/lollosColumns.service";
 
@@ -96,6 +98,8 @@ const NUMERIC_KEYS = [
     "Diff_Percentage",
     "Bill_Qty",
     "Amount",
+    "Credit_Amt",
+    "Bal_Amount",
 ];
 
 const isNumericKey = (key: string): boolean => {
@@ -115,6 +119,8 @@ const SUMMABLE_KEYS = new Set([
     "Item_Count",
     "Bill_Qty",
     "Amount",
+    "Credit_Amt",
+    "Bal_Amount",
 ]);
 
 const ABSTRACT_DEFAULT_KEYS = [
@@ -123,6 +129,7 @@ const ABSTRACT_DEFAULT_KEYS = [
     "Retailer_Name",
     "Item_Count",
     "Total_Invoice_value",
+    "Payment_Status",
 ];
 
 const EXPANDED_DEFAULT_KEYS = [
@@ -133,6 +140,7 @@ const EXPANDED_DEFAULT_KEYS = [
     "Bill_Qty",
     "Rate",
     "Amount",
+    "Payment_Status",
 ];
 
 type SortableColumnRowProps = {
@@ -208,7 +216,7 @@ const SortableColumnRow = ({ column, onToggle, hasActiveFilter, }: SortableColum
     );
 };
 
-const CURRENCY_KEYS = ["Total_Invoice_value", "Amount", "Rate", "Rate_Master_Rate", "Cost_Rate", "RM_Min_Rate", "List_Rate", "Diff"];
+const CURRENCY_KEYS = ["Total_Invoice_value", "Amount", "Rate", "Rate_Master_Rate", "Cost_Rate", "RM_Min_Rate", "List_Rate", "Diff", "Credit_Amt", "Bal_Amount"];
 
 const formatCreatedOn = (dateString: any): string => {
     if (!dateString) return "-";
@@ -270,6 +278,12 @@ const buildColumnsFromApi = (
             label = "% Diff";
         } else if (key === "Diff") {
             label = "Diff";
+        } else if (key === "Payment_Status") {
+            label = "Payment Status";
+        } else if (key === "Credit_Amt") {
+            label = "Credit Amount";
+        } else if (key === "Bal_Amount") {
+            label = "Bal Amount";
         }
 
         return {
@@ -296,6 +310,36 @@ const buildColumnsFromApi = (
         cols.push({
             key: "Diff_Percentage",
             label: "% Diff",
+            enabled: false,
+            isNumeric: true,
+            order: cols.length,
+        });
+    }
+
+    if (!cols.some(c => c.key === "Payment_Status")) {
+        cols.push({
+            key: "Payment_Status",
+            label: "Payment Status",
+            enabled: defaults.includes("Payment_Status"),
+            isNumeric: false,
+            order: cols.length,
+        });
+    }
+
+    if (!cols.some(c => c.key === "Credit_Amt")) {
+        cols.push({
+            key: "Credit_Amt",
+            label: "Credit Amount",
+            enabled: false,
+            isNumeric: true,
+            order: cols.length,
+        });
+    }
+
+    if (!cols.some(c => c.key === "Bal_Amount")) {
+        cols.push({
+            key: "Bal_Amount",
+            label: "Bal Amount",
             enabled: false,
             isNumeric: true,
             order: cols.length,
@@ -485,19 +529,136 @@ const OnlineSalesReportLOL: React.FC = () => {
             service({
                 Fromdate: filters.Date.from,
                 Todate: filters.Date.to,
-            })
+            }),
+            salesInvoicePaymentDetailsService.getPaidDetails({
+                fromDate: filters.Date.from,
+                toDate: filters.Date.to,
+            }).catch((err) => {
+                console.error("Failed to load payment status details", err);
+                return { data: { success: false, data: [] as SalesInvoicePaidItem[] } };
+            }),
         ])
-            .then(([currentLol, res]) => {
+            .then(([currentLol, res, paidRes]) => {
                 const rawApiRows = res.data.data || [];
+                const paidRawList: SalesInvoicePaidItem[] = Array.isArray(paidRes?.data?.data)
+                    ? paidRes.data.data
+                    : [];
+
+                const paidByInvoice = new Map<
+                    string,
+                    { paidAmt: number; balAmt?: number; totalVal?: number; rawStatus?: string }
+                >();
+
+                paidRawList.forEach((p) => {
+                    const invKey = String(
+                        p.invoice_no ?? p.Do_Inv_No ?? p.Inv_No ?? ""
+                    )
+                        .trim()
+                        .toUpperCase();
+                    if (!invKey) return;
+
+                    const paidAmt = Number(
+                        p.Credit_Amt ??
+                        p.Paid_Amount ??
+                        p.paid_amount ??
+                        p.Paid_Amt ??
+                        p.Total_Paid ??
+                        p.Receipt_Amount ??
+                        p.Paid ??
+                        0
+                    );
+                    const rawBal =
+                        p.Bal_Amount ?? p.Balance_Amount ?? p.Pending_Amount;
+                    const balAmt =
+                        rawBal !== undefined && rawBal !== null && rawBal !== ""
+                            ? Number(rawBal)
+                            : undefined;
+                    const rawTotal = p.Debit_Amt ?? p.Total_Invoice_value;
+                    const totalVal =
+                        rawTotal !== undefined && rawTotal !== null && rawTotal !== ""
+                            ? Number(rawTotal)
+                            : undefined;
+                    const rawStatus = String(p.Payment_Status ?? p.Status ?? "").trim();
+
+                    const existing = paidByInvoice.get(invKey);
+                    if (existing) {
+                        existing.paidAmt += paidAmt;
+                        if (balAmt !== undefined) {
+                            existing.balAmt =
+                                existing.balAmt !== undefined
+                                    ? Math.min(existing.balAmt, balAmt)
+                                    : balAmt;
+                        }
+                        if (totalVal !== undefined && existing.totalVal === undefined) {
+                            existing.totalVal = totalVal;
+                        }
+                        if (rawStatus && !existing.rawStatus) {
+                            existing.rawStatus = rawStatus;
+                        }
+                    } else {
+                        paidByInvoice.set(invKey, {
+                            paidAmt,
+                            balAmt,
+                            totalVal,
+                            rawStatus: rawStatus || undefined,
+                        });
+                    }
+                });
+
+                const resolvePaymentStatus = (row: any): string => {
+                    const invKey = String(row.invoice_no ?? row.Do_Inv_No ?? "")
+                        .trim()
+                        .toUpperCase();
+                    const entry = invKey ? paidByInvoice.get(invKey) : undefined;
+                    if (!entry) return "Pending";
+
+                    if (entry.rawStatus) {
+                        const lower = entry.rawStatus.toLowerCase();
+                        if (lower === "done" || lower === "paid" || lower === "completed") return "Done";
+                        if (lower.includes("partial")) return "Partially Done";
+                        if (lower === "pending" || lower === "unpaid") return "Pending";
+                    }
+
+                    const totalVal = Number(
+                        row.Total_Invoice_value ?? entry.totalVal ?? 0
+                    );
+                    if (entry.balAmt !== undefined) {
+                        if (entry.balAmt <= 0) return "Done";
+                        if (entry.paidAmt > 0 || (totalVal > 0 && entry.balAmt < totalVal)) {
+                            return "Partially Done";
+                        }
+                        return "Pending";
+                    }
+
+                    if (entry.paidAmt <= 0) return "Pending";
+                    if (totalVal > 0 && entry.paidAmt < totalVal) return "Partially Done";
+                    return "Done";
+                };
+
                 const apiRows = rawApiRows.map((row: any) => {
                     const r = Number(row.Rate) || 0;
                     const rm = Number(row.List_Rate ?? row.Rate_Master_Rate ?? row.Rate_Master ?? row.rate_master_rate ?? row.RateMasterRate ?? 0);
                     const diff = Number((rm - r).toFixed(2));
                     const diffPercent = rm !== 0 ? Number((((rm - r) / rm) * 100).toFixed(2)) : 0;
+                    const invKey = String(row.invoice_no ?? row.Do_Inv_No ?? "")
+                        .trim()
+                        .toUpperCase();
+                    const paidEntry = invKey ? paidByInvoice.get(invKey) : undefined;
+                    const creditAmt = paidEntry ? Number(paidEntry.paidAmt || 0) : 0;
+                    const totalVal = Number(row.Total_Invoice_value ?? paidEntry?.totalVal ?? 0);
+                    const balAmt = paidEntry
+                        ? (paidEntry.balAmt !== undefined
+                            ? Number(paidEntry.balAmt)
+                            : Math.max(0, totalVal - creditAmt))
+                        : totalVal;
+
                     return {
                         ...row,
                         Diff: diff,
                         Diff_Percentage: diffPercent,
+                        Payment_Status: resolvePaymentStatus(row),
+                        Credit_Amt: creditAmt,
+                        Bal_Amount: balAmt,
                     };
                 });
 
@@ -2142,6 +2303,27 @@ const OnlineSalesReportLOL: React.FC = () => {
                                                     } else if (c.key === "Diff_Percentage") {
                                                         const pVal = Number(row[c.key] || 0);
                                                         displayVal = `${pVal.toFixed(2)}%`;
+                                                    } else if (c.key === "Payment_Status") {
+                                                        const status = String(row[c.key] || "Pending");
+                                                        const styleMap: Record<string, { bg: string; color: string }> = {
+                                                            "Done": { bg: "#dcfce7", color: "#15803d" },
+                                                            "Partially Done": { bg: "#fef3c7", color: "#b45309" },
+                                                            "Pending": { bg: "#fee2e2", color: "#b91c1c" },
+                                                        };
+                                                        const st = styleMap[status] || styleMap["Pending"];
+                                                        displayVal = (
+                                                            <Chip
+                                                                label={status}
+                                                                size="small"
+                                                                sx={{
+                                                                    height: 22,
+                                                                    fontSize: "0.7rem",
+                                                                    fontWeight: 700,
+                                                                    bgcolor: st.bg,
+                                                                    color: st.color,
+                                                                }}
+                                                            />
+                                                        );
                                                     } else if (isCurrencyKey(c.key)) {
                                                         const nVal = Number(row[c.key] || 0);
                                                         displayVal = formatINR(nVal);

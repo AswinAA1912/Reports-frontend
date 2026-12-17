@@ -67,6 +67,8 @@ const EXPANDED_DEFAULT_KEYS = [
     "invoice_no",
     "Product_Name",
     "Bill_Qty",
+    "Arrived_Qty",
+    "Pending_Qty",
     "Rate",
     "Amount",
     "Retailer_Name",
@@ -74,10 +76,36 @@ const EXPANDED_DEFAULT_KEYS = [
 
 const NUMERIC_KEYS = [
     "Bill_Qty",
+    "Arrived_Qty",
+    "Pending_Qty",
     "Bal_Qty",
     "Rate",
+    "Item_Rate",
+    "Taxable_Rate",
+    "Free_Qty",
+    "Total_Qty",
     "Amount",
+    "Taxable_Amount",
+    "Tax_Rate",
+    "Cgst",
+    "Cgst_Amo",
+    "Sgst",
+    "Sgst_Amo",
+    "Igst",
+    "Igst_Amo",
+    "Final_Amo",
+    "Total_Before_Tax",
+    "Total_Tax",
+    "CSGT_Total",
+    "SGST_Total",
+    "IGST_Total",
+    "Round_off",
     "Total_Invoice_value",
+    "itemCount",
+    "inwardQuantity",
+    "pendingInwardQty",
+    "pendingInvoiceWeight",
+    "convertedQuantity",
 ];
 
 const formatCreatedOn = (dateString: any): string => {
@@ -156,14 +184,266 @@ const buildAbstractData = (rows: any[]) => {
     return Object.values(map);
 };
 
+type DynamicColumnMeta = {
+    key: string;
+    label: string;
+    isNumeric: boolean;
+};
+
+const getItemQuantities = (it: any) => {
+    const orderedQty = Number(it?.Bill_Qty ?? 0);
+    const arrivedQty = Number(it?.inwardQuantity ?? 0);
+    const pendingQty =
+        it?.pendingInwardQty !== undefined && it?.pendingInwardQty !== null
+            ? Number(it.pendingInwardQty)
+            : Math.max(0, orderedQty - arrivedQty);
+    return { orderedQty, arrivedQty, pendingQty };
+};
+
+const extractStaffFields = (
+    po: any,
+    staffMetaMap: Map<string, DynamicColumnMeta>
+): Record<string, string> => {
+    const staffList = Array.isArray(po?.Staff_Involved_List)
+        ? po.Staff_Involved_List
+        : [];
+    const staffValuesByKey: Record<string, string[]> = {};
+
+    staffList.forEach((staff: any) => {
+        const empType = String(staff?.EmpType ?? "").trim();
+        const empName = String(staff?.EmpName ?? "").trim();
+        if (!empType || !empName) return;
+
+        const staffKey = `staff_${empType}`;
+        if (!staffMetaMap.has(staffKey)) {
+            staffMetaMap.set(staffKey, {
+                key: staffKey,
+                label: empType,
+                isNumeric: false,
+            });
+        }
+
+        if (!staffValuesByKey[staffKey]) {
+            staffValuesByKey[staffKey] = [];
+        }
+        if (!staffValuesByKey[staffKey].includes(empName)) {
+            staffValuesByKey[staffKey].push(empName);
+        }
+    });
+
+    const staffFields: Record<string, string> = {};
+    Object.entries(staffValuesByKey).forEach(([key, names]) => {
+        if (names.length > 0) {
+            staffFields[key] = names.join(", ");
+        }
+    });
+    return staffFields;
+};
+
+const extractParameterFields = (
+    item: any,
+    paramMetaMap: Map<string, DynamicColumnMeta>
+): Record<string, string | number> => {
+    const paramsList = Array.isArray(item?.parameters) ? item.parameters : [];
+    const paramValuesByKey: Record<string, string[]> = {};
+
+    paramsList.forEach((param: any) => {
+        const paramName = String(param?.parameterNameGet ?? "").trim();
+        const rawVal = param?.ParameterValueOne;
+        const trimmedVal =
+            rawVal !== undefined && rawVal !== null
+                ? String(rawVal).trim()
+                : "";
+        if (!paramName || trimmedVal === "") return;
+
+        const paramKey = `param_${paramName}`;
+        const isParamNumeric =
+            String(param?.parameterDataType ?? "").trim().toLowerCase() ===
+            "number";
+
+        if (!paramMetaMap.has(paramKey)) {
+            paramMetaMap.set(paramKey, {
+                key: paramKey,
+                label: paramName,
+                isNumeric: isParamNumeric,
+            });
+        } else if (!isParamNumeric) {
+            paramMetaMap.get(paramKey)!.isNumeric = false;
+        }
+
+        if (!paramValuesByKey[paramKey]) {
+            paramValuesByKey[paramKey] = [];
+        }
+        paramValuesByKey[paramKey].push(trimmedVal);
+    });
+
+    const paramFields: Record<string, string | number> = {};
+    Object.entries(paramValuesByKey).forEach(([key, vals]) => {
+        const meta = paramMetaMap.get(key);
+        if (vals.length === 1) {
+            const singleVal = vals[0];
+            const numVal = Number(singleVal);
+            if (meta?.isNumeric && !isNaN(numVal)) {
+                paramFields[key] = numVal;
+            } else {
+                if (meta && meta.isNumeric && isNaN(numVal)) {
+                    meta.isNumeric = false;
+                }
+                paramFields[key] = singleVal;
+            }
+        } else if (vals.length > 1) {
+            if (meta) {
+                meta.isNumeric = false;
+            }
+            paramFields[key] = vals.join(", ");
+        }
+    });
+
+    return paramFields;
+};
+
+const formatFieldLabel = (key: string): string =>
+    key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+
+const extractNestedArrayFields = (
+    items: any,
+    prefix: string,
+    labelPrefix: string,
+    metaMap: Map<string, DynamicColumnMeta>
+): Record<string, string | number> => {
+    const list = Array.isArray(items) ? items : [];
+    const valuesByKey: Record<string, string[]> = {};
+    const numericCandidateByKey: Record<string, boolean> = {};
+
+    list.forEach((entry: any) => {
+        if (!entry || typeof entry !== "object") return;
+
+        Object.keys(entry).forEach((rawKey) => {
+            const val = entry[rawKey];
+            if (Array.isArray(val) || (typeof val === "object" && val !== null)) {
+                return;
+            }
+            const trimmedVal =
+                val !== undefined && val !== null ? String(val).trim() : "";
+            if (!trimmedVal) return;
+
+            const colKey = `${prefix}_${rawKey}`;
+            const isNum = typeof val === "number" && !isNaN(val);
+
+            if (!metaMap.has(colKey)) {
+                metaMap.set(colKey, {
+                    key: colKey,
+                    label: `${labelPrefix} ${formatFieldLabel(rawKey)}`,
+                    isNumeric: isNum,
+                });
+            } else if (!isNum) {
+                metaMap.get(colKey)!.isNumeric = false;
+            }
+
+            if (numericCandidateByKey[colKey] === undefined) {
+                numericCandidateByKey[colKey] = isNum;
+            } else if (!isNum) {
+                numericCandidateByKey[colKey] = false;
+            }
+
+            if (!valuesByKey[colKey]) {
+                valuesByKey[colKey] = [];
+            }
+            if (!valuesByKey[colKey].includes(trimmedVal)) {
+                valuesByKey[colKey].push(trimmedVal);
+            }
+        });
+    });
+
+    const out: Record<string, string | number> = {};
+    Object.entries(valuesByKey).forEach(([colKey, vals]) => {
+        const meta = metaMap.get(colKey);
+        if (vals.length === 1) {
+            const numVal = Number(vals[0]);
+            if (meta?.isNumeric && numericCandidateByKey[colKey] && !isNaN(numVal)) {
+                out[colKey] = numVal;
+            } else {
+                if (meta && !numericCandidateByKey[colKey]) {
+                    meta.isNumeric = false;
+                }
+                out[colKey] = vals[0];
+            }
+        } else if (vals.length > 1) {
+            if (meta) {
+                meta.isNumeric = false;
+            }
+            out[colKey] = vals.join(", ");
+        }
+    });
+
+    return out;
+};
+
+const extractPoAbstractParameterFields = (
+    products: any[],
+    paramMetaMap: Map<string, DynamicColumnMeta>
+): Record<string, string | number> => {
+    const valuesByKey: Record<string, string[]> = {};
+    const singleNumValueByKey: Record<string, number | null> = {};
+
+    products.forEach((item: any) => {
+        const itemParams = extractParameterFields(item, paramMetaMap);
+        Object.entries(itemParams).forEach(([key, val]) => {
+            const strVal = String(val).trim();
+            if (!strVal) return;
+
+            if (!valuesByKey[key]) {
+                valuesByKey[key] = [];
+            }
+            if (!valuesByKey[key].includes(strVal)) {
+                valuesByKey[key].push(strVal);
+            }
+
+            if (typeof val === "number" && !isNaN(val)) {
+                singleNumValueByKey[key] =
+                    singleNumValueByKey[key] === undefined ? val : null;
+            } else {
+                singleNumValueByKey[key] = null;
+            }
+        });
+    });
+
+    const out: Record<string, string | number> = {};
+    Object.entries(valuesByKey).forEach(([key, vals]) => {
+        const meta = paramMetaMap.get(key);
+        if (vals.length === 1 && singleNumValueByKey[key] !== null && meta?.isNumeric) {
+            out[key] = singleNumValueByKey[key] as number;
+        } else {
+            if (vals.length > 1 && meta) {
+                meta.isNumeric = false;
+            }
+            out[key] = vals.join(", ");
+        }
+    });
+
+    return out;
+};
+
 const buildColumnsFromApi = (
     rows: any[],
-    mode: "Abstract" | "Expanded"
+    mode: "Abstract" | "Expanded",
+    dynamicEnabledColumns: DynamicColumnMeta[] = [],
+    dynamicOptionalColumns: DynamicColumnMeta[] = []
 ): ColumnConfig[] => {
     if (!rows.length) return [];
 
     const defaults =
         mode === "Abstract" ? ABSTRACT_DEFAULT_KEYS : EXPANDED_DEFAULT_KEYS;
+
+    const dynamicEnabledMap = new Map<string, DynamicColumnMeta>(
+        dynamicEnabledColumns.map((col) => [col.key, col])
+    );
+    const dynamicMetaMap = new Map<string, DynamicColumnMeta>(
+        [...dynamicEnabledColumns, ...dynamicOptionalColumns].map((col) => [
+            col.key,
+            col,
+        ])
+    );
 
     const normalizeKey = (key: string) => {
         if (key === "Item_Count") return "itemCount";
@@ -183,19 +463,33 @@ const buildColumnsFromApi = (
         keySet.add("itemCount");
     }
 
+    dynamicMetaMap.forEach((_, colKey) => {
+        keySet.add(colKey);
+    });
+
     const keys = Array.from(keySet).filter((key) =>
         rows.every((r) => typeof r[key] !== "object" || r[key] === null)
     );
 
+    const dynamicEnabledKeys = dynamicEnabledColumns
+        .map((d) => d.key)
+        .filter((k) => keys.includes(k) && !defaults.includes(k));
+
     const orderedKeys = [
         ...defaults.filter((k) => keys.includes(k)),
-        ...keys.filter((k) => !defaults.includes(k)),
+        ...dynamicEnabledKeys,
+        ...keys.filter(
+            (k) => !defaults.includes(k) && !dynamicEnabledKeys.includes(k)
+        ),
     ];
 
-    return orderedKeys.map((key, index) => ({
-        key,
-        label:
-            key === "invoice_no"
+    return orderedKeys.map((key, index) => {
+        const dynamicMeta = dynamicMetaMap.get(key);
+        return {
+            key,
+            label: dynamicMeta
+                ? dynamicMeta.label
+                : key === "invoice_no"
                 ? "Invoice No"
                 : key === "Ledger_Date"
                 ? "Ledger Date"
@@ -205,19 +499,25 @@ const buildColumnsFromApi = (
                 ? "Product Name"
                 : key === "Bill_Qty"
                 ? "Bill Qty"
+                : key === "Arrived_Qty"
+                ? "Arrived Qty"
+                : key === "Pending_Qty"
+                ? "Pending Qty"
                 : key === "Bal_Qty"
                 ? "Bal Qty"
                 : key === "itemCount"
                 ? "Item Count"
                 : key === "Total_Invoice_value"
                 ? "Total Invoice Value"
-                : key
-                      .replace(/_/g, " ")
-                      .replace(/\b\w/g, (c) => c.toUpperCase()),
-        enabled: defaults.includes(key) || key === "invoice_no",
-        isNumeric: NUMERIC_KEYS.includes(key),
-        order: index,
-    }));
+                : formatFieldLabel(key),
+            enabled:
+                defaults.includes(key) ||
+                dynamicEnabledMap.has(key) ||
+                key === "invoice_no",
+            isNumeric: NUMERIC_KEYS.includes(key) || Boolean(dynamicMeta?.isNumeric),
+            order: index,
+        };
+    });
 };
 
 const NESTED_PO_KEYS = new Set([
@@ -242,13 +542,8 @@ const stripNestedFields = (obj: Record<string, any>) => {
 };
 
 const isPendingItem = (it: any): boolean => {
-    const ordered = Number(it?.Bill_Qty ?? 0);
-    const arrived = Number(it?.inwardQuantity ?? 0);
-    const pendingInward =
-        it?.pendingInwardQty !== undefined && it?.pendingInwardQty !== null
-            ? Number(it.pendingInwardQty)
-            : ordered - arrived;
-    return arrived < ordered || pendingInward > 0;
+    const { orderedQty, arrivedQty, pendingQty } = getItemQuantities(it);
+    return arrivedQty < orderedQty || pendingQty > 0;
 };
 
 const isPendingPO = (po: any): boolean => {
@@ -290,6 +585,9 @@ const normalizeRow = (row: any) => {
     delete newRow.PO_Date;
     if (newRow.Product_Name === undefined && row.Item_Name !== undefined) {
         newRow.Product_Name = row.Item_Name;
+    }
+    if (newRow.Rate === undefined && row.Item_Rate !== undefined) {
+        newRow.Rate = row.Item_Rate;
     }
     if (newRow.Bal_Qty === undefined) {
         newRow.Bal_Qty = row.pendingInwardQty ?? row.pendingInvoiceWeight;
@@ -389,11 +687,7 @@ const PendingPurchaseOrder: React.FC = () => {
     /* ================= LOAD DATA ================= */
 
     useEffect(() => {
-        if (toggleMode === "Abstract" && abstractLoaded) {
-            setLoading(false);
-            return;
-        }
-        if (toggleMode === "Expanded" && expandedLoaded) {
+        if (abstractLoaded && expandedLoaded) {
             setLoading(false);
             return;
         }
@@ -417,80 +711,209 @@ const PendingPurchaseOrder: React.FC = () => {
 
                 const pendingOrders = apiRowsRaw.filter(isPendingPO);
 
-                if (toggleMode === "Expanded") {
-                    const itemWiseRows: any[] = [];
-                    pendingOrders.forEach((po: any) => {
-                        const poScalar = stripNestedFields(po);
-                        const products = (Array.isArray(po.Products_List) ? po.Products_List : []).filter(
-                            isPendingItem
+                // ===== BUILD EXPANDED DATA & COLUMNS =====
+                const itemWiseRows: any[] = [];
+                const paramMetaMap = new Map<string, DynamicColumnMeta>();
+                const staffMetaMap = new Map<string, DynamicColumnMeta>();
+                const expandedNestedMetaMap = new Map<string, DynamicColumnMeta>();
+
+                pendingOrders.forEach((po: any) => {
+                    const products = (
+                        Array.isArray(po.Products_List) ? po.Products_List : []
+                    ).filter(isPendingItem);
+                    if (!products.length) return;
+
+                    const poScalar = stripNestedFields(po);
+                    const staffFields = extractStaffFields(po, staffMetaMap);
+                    const poNestedFields = {
+                        ...extractNestedArrayFields(
+                            po.ConvertedInvoice,
+                            "ConvertedInvoice",
+                            "Converted Invoice",
+                            expandedNestedMetaMap
+                        ),
+                        ...extractNestedArrayFields(
+                            po.tripDetails,
+                            "tripDetails",
+                            "Trip Details",
+                            expandedNestedMetaMap
+                        ),
+                        ...extractNestedArrayFields(
+                            po.tripMappings,
+                            "tripMappings",
+                            "Trip Mappings",
+                            expandedNestedMetaMap
+                        ),
+                    };
+
+                    products.forEach((item: any) => {
+                        const itemScalar = stripNestedFields(item);
+                        const { arrivedQty, pendingQty } =
+                            getItemQuantities(item);
+                        const paramFields = extractParameterFields(
+                            item,
+                            paramMetaMap
                         );
-                        products.forEach((item: any) => {
-                            const itemScalar = stripNestedFields(item);
-                            itemWiseRows.push(normalizeRow({ ...poScalar, ...itemScalar }));
-                        });
-                    });
-
-                    itemWiseRows.sort((a: any, b: any) => {
-                        const dateA = dayjs(a.Ledger_Date);
-                        const dateB = dayjs(b.Ledger_Date);
-                        if (!dateA.isValid()) return 1;
-                        if (!dateB.isValid()) return -1;
-                        return dateB.valueOf() - dateA.valueOf();
-                    });
-
-                    const cols = buildColumnsFromApi(itemWiseRows, "Expanded");
-                    setExpandedRows(itemWiseRows);
-
-                    let finalCols = cols;
-                    if (templateConfig?.expanded?.length) {
-                        finalCols = applyTemplateToColumns(
-                            cols,
-                            templateConfig.expanded
+                        const itemNestedFields = extractNestedArrayFields(
+                            item.tripAssigned,
+                            "tripAssigned",
+                            "Trip Assigned",
+                            expandedNestedMetaMap
                         );
-                    }
 
-                    setExpandedColumns(finalCols);
-                    setExpandedLoaded(true);
-                } else {
-                    const abstractInput = pendingOrders.map((po: any) =>
-                        normalizeRow({
-                            ...stripNestedFields(po),
-                            itemCount: Array.isArray(po.Products_List)
-                                ? po.Products_List.filter(isPendingItem).length
-                                : (po.itemCount ?? po.Item_Count ?? 0),
-                        })
+                        itemWiseRows.push(
+                            normalizeRow({
+                                ...poScalar,
+                                ...itemScalar,
+                                Arrived_Qty: arrivedQty,
+                                Pending_Qty: pendingQty,
+                                ...paramFields,
+                                ...staffFields,
+                                ...poNestedFields,
+                                ...itemNestedFields,
+                            })
+                        );
+                    });
+                });
+
+                itemWiseRows.sort((a: any, b: any) => {
+                    const dateA = dayjs(a.Ledger_Date);
+                    const dateB = dayjs(b.Ledger_Date);
+                    if (!dateA.isValid()) return 1;
+                    if (!dateB.isValid()) return -1;
+                    return dateB.valueOf() - dateA.valueOf();
+                });
+
+                const dynamicExpandedColumns: DynamicColumnMeta[] = [
+                    ...Array.from(paramMetaMap.values()),
+                    ...Array.from(staffMetaMap.values()),
+                ];
+
+                const rawExpandedCols = buildColumnsFromApi(
+                    itemWiseRows,
+                    "Expanded",
+                    dynamicExpandedColumns,
+                    Array.from(expandedNestedMetaMap.values())
+                );
+                const finalExpandedCols = templateConfig?.expanded?.length
+                    ? applyTemplateToColumns(
+                          rawExpandedCols,
+                          templateConfig.expanded
+                      )
+                    : rawExpandedCols;
+
+                setExpandedRows(itemWiseRows);
+                setExpandedColumns(finalExpandedCols);
+                setExpandedLoaded(true);
+
+                // ===== BUILD ABSTRACT DATA & COLUMNS =====
+                const abstractParamMetaMap = new Map<string, DynamicColumnMeta>();
+                const abstractStaffMetaMap = new Map<string, DynamicColumnMeta>();
+                const abstractNestedMetaMap = new Map<string, DynamicColumnMeta>();
+
+                const abstractInput = pendingOrders.map((po: any) => {
+                    const pendingProducts = Array.isArray(po.Products_List)
+                        ? po.Products_List.filter(isPendingItem)
+                        : [];
+                    const billQty = pendingProducts.reduce(
+                        (sum: number, it: any) =>
+                            sum + getItemQuantities(it).orderedQty,
+                        0
+                    );
+                    const arrivedQty = pendingProducts.reduce(
+                        (sum: number, it: any) =>
+                            sum + getItemQuantities(it).arrivedQty,
+                        0
+                    );
+                    const pendingQty = pendingProducts.reduce(
+                        (sum: number, it: any) =>
+                            sum + getItemQuantities(it).pendingQty,
+                        0
                     );
 
-                    const abstractData = buildAbstractData(abstractInput);
+                    const staffFields = extractStaffFields(
+                        po,
+                        abstractStaffMetaMap
+                    );
+                    const paramFields = extractPoAbstractParameterFields(
+                        pendingProducts,
+                        abstractParamMetaMap
+                    );
+                    const poNestedFields = {
+                        ...extractNestedArrayFields(
+                            po.ConvertedInvoice,
+                            "ConvertedInvoice",
+                            "Converted Invoice",
+                            abstractNestedMetaMap
+                        ),
+                        ...extractNestedArrayFields(
+                            po.tripDetails,
+                            "tripDetails",
+                            "Trip Details",
+                            abstractNestedMetaMap
+                        ),
+                        ...extractNestedArrayFields(
+                            po.tripMappings,
+                            "tripMappings",
+                            "Trip Mappings",
+                            abstractNestedMetaMap
+                        ),
+                    };
 
-                    abstractData.sort((a: any, b: any) => {
-                        const dateA = dayjs(a.Ledger_Date);
-                        const dateB = dayjs(b.Ledger_Date);
-                        if (!dateA.isValid()) return 1;
-                        if (!dateB.isValid()) return -1;
-                        return dateB.valueOf() - dateA.valueOf();
+                    return normalizeRow({
+                        ...stripNestedFields(po),
+                        Bill_Qty: billQty,
+                        Arrived_Qty: arrivedQty,
+                        Pending_Qty: pendingQty,
+                        itemCount: Array.isArray(po.Products_List)
+                            ? pendingProducts.length
+                            : po.itemCount ?? po.Item_Count ?? 0,
+                        ...paramFields,
+                        ...staffFields,
+                        ...poNestedFields,
                     });
+                });
 
-                    const cols = buildColumnsFromApi(abstractData, "Abstract");
-                    setAbstractRows(abstractData);
+                const abstractData = buildAbstractData(abstractInput);
 
-                    let finalCols = cols;
-                    if (templateConfig?.abstract?.length) {
-                        finalCols = applyTemplateToColumns(
-                            cols,
-                            templateConfig.abstract
-                        );
-                    }
+                abstractData.sort((a: any, b: any) => {
+                    const dateA = dayjs(a.Ledger_Date);
+                    const dateB = dayjs(b.Ledger_Date);
+                    if (!dateA.isValid()) return 1;
+                    if (!dateB.isValid()) return -1;
+                    return dateB.valueOf() - dateA.valueOf();
+                });
 
-                    setAbstractColumns(finalCols);
-                    setAbstractLoaded(true);
-                }
+                const abstractOptionalDynamicCols: DynamicColumnMeta[] = [
+                    ...Array.from(abstractParamMetaMap.values()),
+                    ...Array.from(abstractStaffMetaMap.values()),
+                    ...Array.from(abstractNestedMetaMap.values()),
+                ];
+
+                const rawAbstractCols = buildColumnsFromApi(
+                    abstractData,
+                    "Abstract",
+                    [],
+                    abstractOptionalDynamicCols
+                );
+                const finalAbstractCols = templateConfig?.abstract?.length
+                    ? applyTemplateToColumns(
+                          rawAbstractCols,
+                          templateConfig.abstract
+                      )
+                    : rawAbstractCols;
+
+                setAbstractRows(abstractData);
+                setAbstractColumns(finalAbstractCols);
+                setAbstractLoaded(true);
 
                 setPage(1);
             })
             .catch((err) => {
                 if (isCancelled) return;
                 console.error("Pending Purchase Order Report API Error:", err);
+                setAbstractLoaded(true);
+                setExpandedLoaded(true);
             })
             .finally(() => {
                 if (!isCancelled) {
@@ -502,7 +925,6 @@ const PendingPurchaseOrder: React.FC = () => {
             isCancelled = true;
         };
     }, [
-        toggleMode,
         filters.Date.from,
         filters.Date.to,
         templateConfig,
@@ -570,6 +992,14 @@ const PendingPurchaseOrder: React.FC = () => {
         });
     }, [rawRows, activeColumnFilters, showCancelledOnly]);
 
+    const allNumericKeys = useMemo(() => {
+        const set = new Set(NUMERIC_KEYS);
+        columns.forEach((c) => {
+            if (c.isNumeric) set.add(c.key);
+        });
+        return Array.from(set);
+    }, [columns]);
+
     const {
         sortConfig: numSortConfig,
         setSortConfig: setNumSortConfig,
@@ -583,7 +1013,7 @@ const PendingPurchaseOrder: React.FC = () => {
         filteredAndSortedData: numFilteredAndSortedRows,
         getMinMax,
         clearRangeFilter,
-    } = useNumericalFilter(filteredRows, NUMERIC_KEYS);
+    } = useNumericalFilter(filteredRows, allNumericKeys);
 
     // Reset transient UI state (pagination, numeric sort/range, open menus, scroll) when toggling Abstract <-> Expanded
     useEffect(() => {
@@ -691,9 +1121,26 @@ const PendingPurchaseOrder: React.FC = () => {
     const enabledColumns = useMemo(
         () =>
             [...columns]
-                .filter((c) => c.enabled)
+                .filter((c) => {
+                    if (!c.enabled) return false;
+                    if (
+                        (c.key.startsWith("param_") ||
+                            c.key.startsWith("staff_")) &&
+                        filteredRows.length > 0
+                    ) {
+                        return filteredRows.some((r) => {
+                            const val = r[c.key];
+                            return (
+                                val !== undefined &&
+                                val !== null &&
+                                String(val).trim() !== ""
+                            );
+                        });
+                    }
+                    return true;
+                })
                 .sort((a, b) => a.order - b.order),
-        [columns]
+        [columns, filteredRows]
     );
 
     /* ================= EXPORTS ================= */
@@ -793,18 +1240,25 @@ const PendingPurchaseOrder: React.FC = () => {
             return {
                 key: t.key,
                 label: t.label || existing?.label || t.key,
-                enabled: t.enabled,
-                isNumeric: existing?.isNumeric || NUMERIC_KEYS.includes(t.key),
+                enabled: Boolean(t.enabled),
+                isNumeric: Boolean(
+                    existing?.isNumeric || NUMERIC_KEYS.includes(t.key)
+                ),
                 order: t.order ?? index,
             };
         });
+
+        const maxMappedOrder = mapped.reduce(
+            (max, m) => Math.max(max, Number(m.order ?? 0)),
+            -1
+        );
 
         const missing = liveColumns
             .filter((col) => !mapped.some((m: any) => m.key === col.key))
             .map((col, idx) => ({
                 ...col,
                 enabled: false,
-                order: mapped.length + idx,
+                order: maxMappedOrder + 1 + idx,
             }));
 
         return [...mapped, ...missing];
@@ -817,15 +1271,23 @@ const PendingPurchaseOrder: React.FC = () => {
             setSelectedTemplateId(reportId);
             setIsEditTemplate(true);
 
-            const absRes = await SettingsService.getReportEditData({
-                reportId,
-                typeId: 1,
-            });
+            const [absRes, expRes] = await Promise.all([
+                SettingsService.getReportEditData({
+                    reportId,
+                    typeId: 1,
+                }),
+                SettingsService.getReportEditData({
+                    reportId,
+                    typeId: 2,
+                }),
+            ]);
 
-            const expRes = await SettingsService.getReportEditData({
-                reportId,
-                typeId: 2,
-            });
+            if (
+                absRes?.data?.success === false ||
+                expRes?.data?.success === false
+            ) {
+                throw new Error("Failed to Load Template");
+            }
 
             const abstractCols = absRes.data?.data?.columns || [];
             const expandedCols = expRes.data?.data?.columns || [];
@@ -835,12 +1297,18 @@ const PendingPurchaseOrder: React.FC = () => {
                 expanded: expandedCols,
             });
 
-            if (absRes.data?.data?.reportInfo?.Report_Name) {
-                setReportName(absRes.data.data.reportInfo.Report_Name);
+            const loadedReportName =
+                absRes.data?.data?.reportInfo?.Report_Name ||
+                expRes.data?.data?.reportInfo?.Report_Name;
+            if (loadedReportName) {
+                setReportName(loadedReportName);
             }
 
-            if (absRes.data?.data?.reportInfo?.Parent_Report) {
-                setParentReportName(absRes.data.data.reportInfo.Parent_Report);
+            const loadedParentReport =
+                absRes.data?.data?.reportInfo?.Parent_Report ||
+                expRes.data?.data?.reportInfo?.Parent_Report;
+            if (loadedParentReport) {
+                setParentReportName(loadedParentReport);
             }
 
             const absGrouping = abstractCols
@@ -880,57 +1348,89 @@ const PendingPurchaseOrder: React.FC = () => {
         }
     };
 
+    const buildTemplatePayload = (
+        cols: ColumnConfig[],
+        fallbackTemplateCols: any[] | undefined,
+        grouping: string[]
+    ) => {
+        const sourceCols: ColumnConfig[] = cols.length
+            ? cols
+            : (fallbackTemplateCols || []).map((t: any, idx: number) => ({
+                  key: t.key,
+                  label: t.label || t.key,
+                  enabled: Boolean(t.enabled),
+                  isNumeric: NUMERIC_KEYS.includes(t.key),
+                  order: t.order ?? idx,
+              }));
+
+        return sourceCols.map((col) => ({
+            key: col.key,
+            label: col.label,
+            enabled: Boolean(col.enabled),
+            order: col.order,
+            groupBy: grouping.includes(col.key)
+                ? grouping.indexOf(col.key) + 1
+                : 0,
+            dataType: "nvarchar",
+        }));
+    };
+
     const handleQuickSave = async () => {
         try {
-            if (!reportName.trim()) {
+            const trimmedReportName = reportName.trim();
+            if (!trimmedReportName) {
                 toast.error("Enter Report Name");
+                return;
+            }
+
+            const abstractPayload = buildTemplatePayload(
+                abstractColumns,
+                templateConfig?.abstract,
+                abstractGrouping
+            );
+            const expandedPayload = buildTemplatePayload(
+                expandedColumns,
+                templateConfig?.expanded,
+                expandedGrouping
+            );
+
+            if (!abstractPayload.length && !expandedPayload.length) {
+                toast.error("No columns available to save");
                 return;
             }
 
             const userData = JSON.parse(localStorage.getItem("user") || "{}");
             const createdBy = userData?.id || 0;
 
-            const abstractPayload = abstractColumns.map((col) => ({
-                key: col.key,
-                label: col.label,
-                enabled: col.enabled,
-                order: col.order,
-                groupBy: abstractGrouping.includes(col.key)
-                    ? abstractGrouping.indexOf(col.key) + 1
-                    : 0,
-                dataType: "nvarchar",
-            }));
-
-            const expandedPayload = expandedColumns.map((col) => ({
-                key: col.key,
-                label: col.label,
-                enabled: col.enabled,
-                order: col.order,
-                groupBy: expandedGrouping.includes(col.key)
-                    ? expandedGrouping.indexOf(col.key) + 1
-                    : 0,
-                dataType: "nvarchar",
-            }));
-
             if (selectedTemplateId) {
-                await SettingsService.updateReport({
+                const absUpdateRes = await SettingsService.updateReport({
                     reportId: selectedTemplateId,
                     typeId: 1,
-                    reportName: reportName.trim(),
+                    reportName: trimmedReportName,
                     columns: abstractPayload,
                 });
+                if (absUpdateRes?.data && absUpdateRes.data.success === false) {
+                    throw new Error(
+                        absUpdateRes.data.message || "Update Failed"
+                    );
+                }
 
-                await SettingsService.updateReport({
+                const expUpdateRes = await SettingsService.updateReport({
                     reportId: selectedTemplateId,
                     typeId: 2,
-                    reportName: reportName.trim(),
+                    reportName: trimmedReportName,
                     columns: expandedPayload,
                 });
+                if (expUpdateRes?.data && expUpdateRes.data.success === false) {
+                    throw new Error(
+                        expUpdateRes.data.message || "Update Failed"
+                    );
+                }
 
                 toast.success("Template Updated Successfully");
             } else {
-                await SettingsService.saveReportSettings({
-                    reportName,
+                const saveRes = await SettingsService.saveReportSettings({
+                    reportName: trimmedReportName,
                     parentReport: parentReportName || "PENDING PURCHASE ORDER",
                     abstractSP: spConfig.abstractSP,
                     expandedSP: spConfig.expandedSP,
@@ -938,6 +1438,9 @@ const PendingPurchaseOrder: React.FC = () => {
                     expandedColumns: expandedPayload,
                     createdBy,
                 });
+                if (saveRes?.data && saveRes.data.success === false) {
+                    throw new Error(saveRes.data.message || "Save Failed");
+                }
 
                 toast.success("Template Saved Successfully");
             }
@@ -948,7 +1451,7 @@ const PendingPurchaseOrder: React.FC = () => {
                 window.location.reload();
             }, 400);
         } catch (err: any) {
-            toast.error("Save Failed");
+            toast.error(err?.message || "Save Failed");
         }
     };
 
@@ -1464,7 +1967,11 @@ const PendingPurchaseOrder: React.FC = () => {
                 anchorEl={filterAnchor}
                 open={Boolean(filterAnchor)}
                 onClose={() => setFilterAnchor(null)}
-                columnLabel={activeHeader || undefined}
+                columnLabel={
+                    columns.find((c) => c.key === activeHeader)?.label ||
+                    activeHeader ||
+                    undefined
+                }
                 options={filterOptions}
                 selectedValues={
                     activeHeader ? activeColumnFilters[activeHeader] : undefined
@@ -1552,7 +2059,10 @@ const PendingPurchaseOrder: React.FC = () => {
                     }}
                 >
                     <SortableContext
-                        items={columns.filter((c) => c.enabled).map((c) => c.key)}
+                        items={columns
+                            .filter((c) => c.enabled)
+                            .sort((a, b) => a.order - b.order)
+                            .map((c) => c.key)}
                         strategy={verticalListSortingStrategy}
                     >
                         {columns

@@ -218,6 +218,31 @@ const SortableColumnRow = ({ column, onToggle, hasActiveFilter, }: SortableColum
 
 const CURRENCY_KEYS = ["Total_Invoice_value", "Amount", "Rate", "Rate_Master_Rate", "Cost_Rate", "RM_Min_Rate", "List_Rate", "Diff", "Credit_Amt", "Bal_Amount"];
 
+const getMasterRate = (row: any): number =>
+    Number(
+        row?.List_Rate ??
+            row?.Rate_Master_Rate ??
+            row?.Rate_Master ??
+            row?.rate_master_rate ??
+            row?.RateMasterRate ??
+            0
+    );
+
+const computeRateDiff = (rate: number, minRate: number): number =>
+    Number((rate - minRate).toFixed(2));
+
+const computeGroupRateDiff = (rows: any[]): number => {
+    const totalQty = rows.reduce((s: number, r: any) => s + Number(r?.Bill_Qty || 0), 0);
+    const totalAmt = rows.reduce((s: number, r: any) => s + Number(r?.Amount || 0), 0);
+    const avgRate = totalQty > 0 ? totalAmt / totalQty : 0;
+    const totalMasterAmt = rows.reduce((s: number, r: any) => {
+        const qty = Number(r?.Bill_Qty || 0);
+        return s + qty * getMasterRate(r);
+    }, 0);
+    const avgMasterRate = totalQty > 0 ? totalMasterAmt / totalQty : 0;
+    return computeRateDiff(avgRate, avgMasterRate);
+};
+
 const formatCreatedOn = (dateString: any): string => {
     if (!dateString) return "-";
     if (typeof dateString === "string" && (dateString.includes("a.m.") || dateString.includes("p.m."))) {
@@ -637,8 +662,8 @@ const OnlineSalesReportLOL: React.FC = () => {
 
                 const apiRows = rawApiRows.map((row: any) => {
                     const r = Number(row.Rate) || 0;
-                    const rm = Number(row.List_Rate ?? row.Rate_Master_Rate ?? row.Rate_Master ?? row.rate_master_rate ?? row.RateMasterRate ?? 0);
-                    const diff = Number((rm - r).toFixed(2));
+                    const rm = getMasterRate(row);
+                    const diff = computeRateDiff(r, rm);
                     const diffPercent = rm !== 0 ? Number((((rm - r) / rm) * 100).toFixed(2)) : 0;
                     const invKey = String(row.invoice_no ?? row.Do_Inv_No ?? "")
                         .trim()
@@ -890,8 +915,8 @@ const OnlineSalesReportLOL: React.FC = () => {
 
                 // Recalculate Diff and Diff_Percentage on aggregated entry
                 const aggRate = Number(entry.Rate) || 0;
-                const aggRm = Number(entry.List_Rate ?? entry.Rate_Master_Rate ?? entry.Rate_Master ?? entry.rate_master_rate ?? entry.RateMasterRate ?? 0);
-                entry.Diff = Number((aggRm - aggRate).toFixed(2));
+                const aggRm = getMasterRate(entry);
+                entry.Diff = computeRateDiff(aggRate, aggRm);
                 entry.Diff_Percentage = aggRm !== 0 ? Number((((aggRm - aggRate) / aggRm) * 100).toFixed(2)) : 0;
             }
         }
@@ -1131,16 +1156,7 @@ const OnlineSalesReportLOL: React.FC = () => {
             return totalQty > 0 ? Number((totalAmt / totalQty).toFixed(2)) : 0;
         }
         if (key === "Diff") {
-            const totalQty = baseRows.reduce((s, r) => s + Number(r["Bill_Qty"] || 0), 0);
-            const totalAmt = baseRows.reduce((s, r) => s + Number(r["Amount"] || 0), 0);
-            const avgRate: number = totalQty > 0 ? totalAmt / totalQty : 0;
-            const totalMasterAmt = baseRows.reduce((s, r) => {
-                const qty = Number(r["Bill_Qty"] || 0);
-                const rm = Number(r["List_Rate"] ?? r["Rate_Master_Rate"] ?? r["Rate_Master"] ?? r["rate_master_rate"] ?? r["RateMasterRate"] ?? 0);
-                return s + (qty * rm);
-            }, 0);
-            const avgMasterRate = totalQty > 0 ? totalMasterAmt / totalQty : 0;
-            return Number((avgMasterRate - avgRate).toFixed(2));
+            return computeGroupRateDiff(baseRows);
         }
         if (key === "Diff_Percentage") {
             const totalQty = baseRows.reduce((s, r) => s + Number(r["Bill_Qty"] || 0), 0);
@@ -1351,16 +1367,7 @@ const OnlineSalesReportLOL: React.FC = () => {
                         }
                         else if (col.isNumeric) {
                             if (col.key === "Diff") {
-                                const groupQty = row.__rows.reduce((s: number, r: any) => s + Number(r["Bill_Qty"] || 0), 0);
-                                const groupAmt = row.__rows.reduce((s: number, r: any) => s + Number(r["Amount"] || 0), 0);
-                                const avgRate = groupQty > 0 ? groupAmt / groupQty : 0;
-                                const groupMasterAmt = row.__rows.reduce((s: number, r: any) => {
-                                    const qty = Number(r["Bill_Qty"] || 0);
-                                    const rm = Number(r["List_Rate"] ?? r["Rate_Master_Rate"] ?? r["Rate_Master"] ?? r["rate_master_rate"] ?? r["RateMasterRate"] ?? 0);
-                                    return s + (qty * rm);
-                                }, 0);
-                                const avgMasterRate = groupQty > 0 ? groupMasterAmt / groupQty : 0;
-                                exportGroup[col.label] = Number((avgMasterRate - avgRate).toFixed(2));
+                                exportGroup[col.label] = computeGroupRateDiff(row.__rows);
                             } else if (col.key === "Diff_Percentage") {
                                 const groupQty = row.__rows.reduce((s: number, r: any) => s + Number(r["Bill_Qty"] || 0), 0);
                                 const groupAmt = row.__rows.reduce((s: number, r: any) => s + Number(r["Amount"] || 0), 0);
@@ -2240,17 +2247,7 @@ const OnlineSalesReportLOL: React.FC = () => {
                                                         if (c.isNumeric) {
                                                             let displayTotal: React.ReactNode;
                                                             if (c.key === "Diff") {
-                                                                const groupQty = row.__rows.reduce((s: number, r: any) => s + Number(r["Bill_Qty"] || 0), 0);
-                                                                const groupAmt = row.__rows.reduce((s: number, r: any) => s + Number(r["Amount"] || 0), 0);
-                                                                const avgRate = groupQty > 0 ? groupAmt / groupQty : 0;
-                                                                const groupMasterAmt = row.__rows.reduce((s: number, r: any) => {
-                                                                    const qty = Number(r["Bill_Qty"] || 0);
-                                                                    const rm = Number(r["List_Rate"] ?? r["Rate_Master_Rate"] ?? r["Rate_Master"] ?? r["rate_master_rate"] ?? r["RateMasterRate"] ?? 0);
-                                                                    return s + (qty * rm);
-                                                                }, 0);
-                                                                const avgMasterRate = groupQty > 0 ? groupMasterAmt / groupQty : 0;
-                                                                const diff = Number((avgMasterRate - avgRate).toFixed(2));
-                                                                displayTotal = formatINR(diff);
+                                                                displayTotal = formatINR(computeGroupRateDiff(row.__rows));
                                                             } else if (c.key === "Diff_Percentage") {
                                                                 const groupQty = row.__rows.reduce((s: number, r: any) => s + Number(r["Bill_Qty"] || 0), 0);
                                                                 const groupAmt = row.__rows.reduce((s: number, r: any) => s + Number(r["Amount"] || 0), 0);

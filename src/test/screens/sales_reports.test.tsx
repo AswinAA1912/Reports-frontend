@@ -1,6 +1,12 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderWithProviders, screen, waitFor } from "../test-utils";
+import { renderWithProviders, screen, fireEvent } from "../test-utils";
+import AppLayout from "../../Layout/appLayout";
+import {
+  onlineSalesReportLOLService,
+  salesInvoicePaymentDetailsService,
+} from "../../services/OnlineSalesReport.service";
+import { lollosColumnsService } from "../../services/lollosColumns.service";
 import SalesInvoiceReportPage from "../../reports/Sales/salesinvoicereport";
 import OnlineSalesReportPage from "../../reports/Sales/OnlineSalesReport";
 import UnitEconomicsReportPage from "../../reports/Sales/unitEconomicsReport";
@@ -53,6 +59,54 @@ describe("Sales Module Screens", () => {
     it("renders online sales LOL report layout without errors", () => {
       renderWithProviders(<OnlineSalesReportLOL />);
       expect(screen.getAllByText("S.No").length).toBeGreaterThan(0);
+    });
+
+    it("computes Diff as Rate - Min Rate", async () => {
+      vi.spyOn(lollosColumnsService, "getLolColumns").mockResolvedValue({
+        data: { success: true, data: [] },
+      } as any);
+      vi.spyOn(salesInvoicePaymentDetailsService, "getPaidDetails").mockResolvedValue({
+        data: { success: true, data: [] },
+      } as any);
+      vi.spyOn(onlineSalesReportLOLService, "getReportsLOL").mockResolvedValue({
+        data: {
+          success: true,
+          data: [
+            {
+              Ledger_Date: new Date().toISOString(),
+              invoice_no: "INV-001",
+              Retailer_Name: "Test Retailer",
+              Item_Count: 1,
+              Total_Invoice_value: 1200,
+              Bill_Qty: 10,
+              Rate: 120,
+              List_Rate: 100,
+              Amount: 1200,
+            },
+          ],
+        },
+      } as any);
+
+      renderWithProviders(
+        <AppLayout fullWidth>
+          <OnlineSalesReportLOL />
+        </AppLayout>
+      );
+
+      expect(await screen.findByText("INV-001")).toBeInTheDocument();
+
+      // Enable Diff column from Table Settings
+      fireEvent.click(screen.getByRole("button", { name: "Table Settings" }));
+      const diffSwitchLabel = await screen.findByText("Diff");
+      const diffSwitch = diffSwitchLabel.closest("div")?.parentElement?.querySelector('input[type="checkbox"]') as HTMLInputElement;
+      expect(diffSwitch).toBeTruthy();
+      fireEvent.click(diffSwitch);
+
+      // Rate (120) - Min Rate (100) = 20.00 (in both Total and row)
+      const diffCells = await screen.findAllByText("₹20.00");
+      expect(diffCells.length).toBeGreaterThan(0);
+      expect(screen.queryByText("-₹20.00")).not.toBeInTheDocument();
+      expect(screen.queryByText("₹-20.00")).not.toBeInTheDocument();
     });
   });
 

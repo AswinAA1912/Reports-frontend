@@ -240,28 +240,20 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
     const resolveInvoiceTransId = (inv?: any): string | null => {
         if (!inv && !item) return null;
         const candidates = [
-            inv?.transId,
-            inv?.Trans_Id,
             inv?.PIN_Id,
+            inv?.Trans_Id,
+            inv?.transId,
             inv?.pinId,
             inv?.POI_St_Id,
-            (item as any)?.transId,
-            (item as any)?.Trans_Id,
             (item as any)?.PIN_Id,
-            inv?.vouNo,
-            inv?.refNumber,
-            inv?.refNo,
-            (item as any)?.purInvNo,
+            (item as any)?.Trans_Id,
+            (item as any)?.transId,
         ];
         for (const c of candidates) {
             if (c === undefined || c === null || c === "" || c === "-") continue;
             const strVal = String(c).trim();
             if (/^\d+$/.test(strVal) && Number(strVal) > 0) {
                 return strVal;
-            }
-            const match = strVal.match(/\d+$/);
-            if (match && match[0] && Number(match[0]) > 0) {
-                return match[0];
             }
         }
         return null;
@@ -280,28 +272,38 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
     // Fetch live backend line items for this specific PO if available
     useEffect(() => {
         let isMounted = true;
-        if (open && item?.purOrderNo) {
+        if (open && item) {
             const idsToFetch = new Set<number>();
             const addIdCandidate = (val: any) => {
                 if (val === undefined || val === null || val === "" || val === "-") return;
-                const directNum = Number(val);
-                if (!isNaN(directNum) && directNum > 0) {
-                    idsToFetch.add(directNum);
-                    return;
-                }
-                const match = String(val).match(/\d+$/);
-                if (match && match[0]) {
-                    const parsed = Number(match[0]);
-                    if (!isNaN(parsed) && parsed > 0) idsToFetch.add(parsed);
+                const strVal = String(val).trim();
+                if (/^\d+$/.test(strVal)) {
+                    const directNum = Number(strVal);
+                    if (!isNaN(directNum) && directNum > 0) {
+                        idsToFetch.add(directNum);
+                    }
                 }
             };
 
-            addIdCandidate(item.transId);
-            addIdCandidate(item.purOrderNo);
-            (siblingRows || []).forEach((sib) => {
-                addIdCandidate(sib.transId);
-                addIdCandidate(sib.purOrderNo);
-            });
+            const collectPoIds = (rowItem: any) => {
+                if (!rowItem) return;
+                const explicitPo =
+                    rowItem.PO_Id ??
+                    rowItem.poId ??
+                    rowItem.OrderId ??
+                    rowItem.Order_Id;
+                if (explicitPo !== undefined && explicitPo !== null && explicitPo !== "" && explicitPo !== "-") {
+                    addIdCandidate(explicitPo);
+                } else if (
+                    rowItem.transId &&
+                    String(rowItem.transId).trim() !== String(rowItem.PIN_Id || "").trim()
+                ) {
+                    addIdCandidate(rowItem.transId);
+                }
+            };
+
+            collectPoIds(item);
+            (siblingRows || []).forEach(collectPoIds);
 
             if (idsToFetch.size > 0) {
                 setLoadingExtra(true);
@@ -433,34 +435,23 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             const strVal = String(val).trim();
             if (/^\d+$/.test(strVal) && Number(strVal) > 0) {
                 transIdsToFetch.add(strVal);
-                return;
-            }
-            const match = strVal.match(/\d+$/);
-            if (match && match[0] && Number(match[0]) > 0) {
-                transIdsToFetch.add(match[0]);
             }
         };
 
-        inspectCandidate(item.transId);
-        inspectCandidate((item as any).Trans_Id);
         inspectCandidate((item as any).PIN_Id);
-        inspectCandidate(item.purInvNo);
+        inspectCandidate((item as any).Trans_Id);
+        inspectCandidate(item.transId);
         ((item as any).allTransIds || []).forEach(inspectCandidate);
-        (item.allPurInvNos || []).forEach(inspectCandidate);
         (item.invoiceDetails || []).forEach((inv: any) => {
-            inspectCandidate(inv.transId);
-            inspectCandidate(inv.Trans_Id);
             inspectCandidate(inv.PIN_Id);
-            inspectCandidate(inv.vouNo);
-            inspectCandidate(inv.refNumber);
+            inspectCandidate(inv.Trans_Id);
+            inspectCandidate(inv.transId);
         });
         (siblingRows || []).forEach((sib: any) => {
-            inspectCandidate(sib.transId);
-            inspectCandidate(sib.Trans_Id);
             inspectCandidate(sib.PIN_Id);
-            inspectCandidate(sib.purInvNo);
+            inspectCandidate(sib.Trans_Id);
+            inspectCandidate(sib.transId);
             (sib.allTransIds || []).forEach(inspectCandidate);
-            (sib.allPurInvNos || []).forEach(inspectCandidate);
         });
 
         const unCachedIds = Array.from(transIdsToFetch).filter((tId) => !purchaseInvoiceMap[tId]);
@@ -517,34 +508,23 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             const strVal = String(val).trim();
             if (/^\d+$/.test(strVal) && Number(strVal) > 0) {
                 pinIdsToFetch.add(strVal);
-                return;
-            }
-            const match = strVal.match(/\d+$/);
-            if (match && match[0] && Number(match[0]) > 0) {
-                pinIdsToFetch.add(match[0]);
             }
         };
 
-        inspectCandidate(item.transId);
-        inspectCandidate((item as any).Trans_Id);
         inspectCandidate((item as any).PIN_Id);
-        inspectCandidate(item.purInvNo);
+        inspectCandidate((item as any).Trans_Id);
+        inspectCandidate(item.transId);
         ((item as any).allTransIds || []).forEach(inspectCandidate);
-        (item.allPurInvNos || []).forEach(inspectCandidate);
         (item.invoiceDetails || []).forEach((inv: any) => {
-            inspectCandidate(inv.transId);
-            inspectCandidate(inv.Trans_Id);
             inspectCandidate(inv.PIN_Id);
-            inspectCandidate(inv.vouNo);
-            inspectCandidate(inv.refNumber);
+            inspectCandidate(inv.Trans_Id);
+            inspectCandidate(inv.transId);
         });
         (siblingRows || []).forEach((sib: any) => {
-            inspectCandidate(sib.transId);
-            inspectCandidate(sib.Trans_Id);
             inspectCandidate(sib.PIN_Id);
-            inspectCandidate(sib.purInvNo);
+            inspectCandidate(sib.Trans_Id);
+            inspectCandidate(sib.transId);
             (sib.allTransIds || []).forEach(inspectCandidate);
-            (sib.allPurInvNos || []).forEach(inspectCandidate);
         });
 
         const unCachedIds = Array.from(pinIdsToFetch).filter((id) => !purchasePaymentMap[id]);
@@ -1192,8 +1172,39 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
     })();
 
     // Stage statuses up to Payment
+    const parseCurrencyNum = (val: any): number => {
+        if (typeof val === "number") return isNaN(val) ? 0 : val;
+        if (typeof val === "string") {
+            const n = parseFloat(val.replace(/[^0-9.-]+/g, ""));
+            return isNaN(n) ? 0 : n;
+        }
+        return 0;
+    };
+
+    const totalInvoiceAmtForStatus =
+        displayInvoices.reduce((acc: number, inv: any) => {
+            const amt = parseCurrencyNum(inv.totalAmount) || parseCurrencyNum(inv.amount);
+            return acc + amt;
+        }, 0) ||
+        (item.invoiceDetails || []).reduce((acc: number, inv: any) => acc + parseCurrencyNum(inv.amount), 0) ||
+        parseCurrencyNum((item as any).Purchase_Inv_Amount);
+
+    const totalPaidAmtForStatus = displayPayments.reduce((acc: number, p: any) => {
+        const isPlaceholder = !p.vouNo || p.vouNo === "-" || p.vouNo === "ON_Payment SM - Exp";
+        const amt = Number(p.debitAmt) || Number(p.creditAmt) || parseCurrencyNum(p.paidAmt);
+        if (isPlaceholder && amt <= 0) return acc;
+        return acc + (amt > 0 ? amt : 0);
+    }, 0);
+
+    const hasValidInvoices = displayInvoices.length > 0 && displayInvoices[0].vouNo !== "-";
+    const isPaymentCompleted =
+        totalInvoiceAmtForStatus > 0
+            ? totalPaidAmtForStatus >= totalInvoiceAmtForStatus - 1
+            : (item.status === "COMPLETED" && totalPaidAmtForStatus > 0);
+    const isPartialPayment = !isPaymentCompleted && totalPaidAmtForStatus > 0;
+
     const stageStatuses = {
-        po: { label: "PO Placed", status: "COMPLETED", color: "#1e3a8a", bg: "#eff6ff" },
+        po: { label: "PO Placed", status: "COMPLETED", color: "#1e3a8a", bg: "#eff6ff", border: "#bfdbfe" },
         inward: {
             label: isOrderFulfilled
                 ? "Fully Received"
@@ -1201,26 +1212,34 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             status: isOrderFulfilled ? "COMPLETED" : "IN_PROGRESS",
             color: isOrderFulfilled ? "#15803d" : (isPartiallyReceived ? "#c2410c" : "#0284c7"),
             bg: isOrderFulfilled ? "#dcfce7" : (isPartiallyReceived ? "#ffedd5" : "#e0f2fe"),
+            border: isOrderFulfilled ? "#86efac" : (isPartiallyReceived ? "#fed7aa" : "#bae6fd"),
         },
         invoice: {
-            label: displayInvoices.length > 0 && displayInvoices[0].vouNo !== "-"
+            label: hasValidInvoices
                 ? `${displayInvoices.length} ${displayInvoices.length === 1 ? "Invoice" : "Invoices"} Linked`
                 : "Pending Invoice",
-            status: displayInvoices.length > 0 ? "COMPLETED" : "IN_PROGRESS",
-            color: "#6d28d9",
-            bg: "#f5f3ff",
+            status: hasValidInvoices ? "COMPLETED" : "IN_PROGRESS",
+            color: hasValidInvoices ? "#6d28d9" : "#c2410c",
+            bg: hasValidInvoices ? "#f5f3ff" : "#ffedd5",
+            border: hasValidInvoices ? "#ddd6fe" : "#fed7aa",
         },
         payment: {
-            label: isOrderFulfilled && (item.status === "COMPLETED" || (displayPayments.length > 0 && displayPayments[0].balanceInvAmt === "₹ 0.00"))
+            label: isPaymentCompleted
                 ? "Payment Completed"
-                : (displayPayments.length > 0 && displayPayments[0].paidAmt && displayPayments[0].paidAmt !== "₹ 0.00"
-                    ? "Partial Payment"
-                    : "Payment Pending"),
-            status: isOrderFulfilled && (item.status === "COMPLETED" || (displayPayments.length > 0 && displayPayments[0].balanceInvAmt === "₹ 0.00")) ? "COMPLETED" : "PENDING",
-            color: isOrderFulfilled && (item.status === "COMPLETED" || (displayPayments.length > 0 && displayPayments[0].balanceInvAmt === "₹ 0.00")) ? "#15803d" : "#b91c1c",
-            bg: isOrderFulfilled && (item.status === "COMPLETED" || (displayPayments.length > 0 && displayPayments[0].balanceInvAmt === "₹ 0.00")) ? "#dcfce7" : "#fee2e2",
+                : (isPartialPayment ? "Partial Payment" : "Payment Pending"),
+            status: isPaymentCompleted ? "COMPLETED" : "PENDING",
+            color: isPaymentCompleted ? "#15803d" : (isPartialPayment ? "#c2410c" : "#b91c1c"),
+            bg: isPaymentCompleted ? "#dcfce7" : (isPartialPayment ? "#ffedd5" : "#fee2e2"),
+            border: isPaymentCompleted ? "#86efac" : (isPartialPayment ? "#fed7aa" : "#fca5a5"),
         },
     };
+
+    const activeTabStatusMeta = (() => {
+        if (activeTab === 0) return { title: "PO Status:", ...stageStatuses.po };
+        if (activeTab === 1) return { title: "Inward Status:", ...stageStatuses.inward };
+        if (activeTab === 2) return { title: "Invoice Status:", ...stageStatuses.invoice };
+        return { title: "Payment Status:", ...stageStatuses.payment };
+    })();
 
     // Helper: Render "Staff Involved" Companion Table (Clean 2-Column Read-Only)
     const renderStaffInvolvedCard = (
@@ -1581,24 +1600,50 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                         </Box>
                     </Box>
 
-                    {/* Overall Status Badge */}
-                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                        <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748b" }}>
-                            Overall Status:
-                        </Typography>
-                        <Chip
-                            size="small"
-                            icon={overallStatus.icon}
-                            label={overallStatus.label}
-                            sx={{
-                                fontWeight: 800,
-                                fontSize: "0.74rem",
-                                bgcolor: overallStatus.bgcolor,
-                                color: overallStatus.color,
-                                border: "1px solid",
-                                borderColor: overallStatus.borderColor,
-                            }}
-                        />
+                    {/* Order-wise Status & Active Tab Status Badges */}
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                            <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748b" }}>
+                                Order Status:
+                            </Typography>
+                            <Chip
+                                size="small"
+                                icon={overallStatus.icon}
+                                label={overallStatus.label}
+                                sx={{
+                                    fontWeight: 800,
+                                    fontSize: "0.74rem",
+                                    bgcolor: overallStatus.bgcolor,
+                                    color: overallStatus.color,
+                                    border: "1px solid",
+                                    borderColor: overallStatus.borderColor,
+                                }}
+                            />
+                        </Box>
+                        <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                            <Typography sx={{ fontSize: "0.72rem", fontWeight: 700, color: "#64748b" }}>
+                                {activeTabStatusMeta.title}
+                            </Typography>
+                            <Chip
+                                size="small"
+                                icon={
+                                    activeTabStatusMeta.status === "COMPLETED" ? (
+                                        <CheckCircleOutlineIcon sx={{ fontSize: 14, color: `${activeTabStatusMeta.color} !important` }} />
+                                    ) : (
+                                        <AccessTimeIcon sx={{ fontSize: 14, color: `${activeTabStatusMeta.color} !important` }} />
+                                    )
+                                }
+                                label={activeTabStatusMeta.label}
+                                sx={{
+                                    fontWeight: 800,
+                                    fontSize: "0.74rem",
+                                    bgcolor: activeTabStatusMeta.bg,
+                                    color: activeTabStatusMeta.color,
+                                    border: "1px solid",
+                                    borderColor: activeTabStatusMeta.border,
+                                }}
+                            />
+                        </Box>
                     </Box>
                 </Box>
 

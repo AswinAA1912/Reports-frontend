@@ -543,11 +543,16 @@ export const buildTripwiseReportData = (
         let numericDistance = 0;
         let distanceDisplay: number | string = "-";
 
-        if (rawTotKm > 0) {
-            numericDistance = round2(rawTotKm);
-            distanceDisplay = numericDistance;
-        } else if (typeof startKmVal === "number" && typeof endKmVal === "number" && endKmVal > startKmVal) {
+        if (
+            typeof startKmVal === "number" &&
+            typeof endKmVal === "number" &&
+            startKmVal > 0 &&
+            endKmVal >= startKmVal
+        ) {
             numericDistance = round2(endKmVal - startKmVal);
+            distanceDisplay = numericDistance;
+        } else if (rawTotKm > 0) {
+            numericDistance = round2(rawTotKm);
             distanceDisplay = numericDistance;
         }
         totalDistanceKm += numericDistance;

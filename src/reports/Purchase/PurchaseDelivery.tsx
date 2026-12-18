@@ -172,7 +172,7 @@ const PurchaseDelivery: React.FC = () => {
     const [onlinePaymentMap, setOnlinePaymentMap] = useState<Record<string, PurchasePaymentListItem[]>>({});
 
     const handleOpenDetails = (it: PurchaseDeliveryItem, tab: number = 0) => {
-        setSelectedItemForDialog(it);
+        setSelectedItemForDialog({ ...it, status: getRowPaymentStatus(it) });
         setDialogInitialTab(tab);
         setDialogOpen(true);
     };
@@ -258,7 +258,13 @@ const PurchaseDelivery: React.FC = () => {
                     d.id?.toLowerCase().includes(cleanOrder.toLowerCase())
                 );
                 if (matching) {
-                    const fromTrans = toCleanSingleId((matching as any).transId || (matching as any).OrderId || (matching as any).trans_id);
+                    const fromTrans = toCleanSingleId(
+                        (matching as any).PO_Id ||
+                        (matching as any).OrderId ||
+                        (matching as any).Order_Id ||
+                        ((matching as any).transId !== (matching as any).PIN_Id ? (matching as any).transId : undefined) ||
+                        (matching as any).trans_id
+                    );
                     if (fromTrans !== null && String(fromTrans) !== String(matching.purOrderNo).trim()) {
                         targetPoId = fromTrans;
                     }
@@ -403,7 +409,7 @@ const PurchaseDelivery: React.FC = () => {
                             purOrderNo: cleanOrder,
                             inwardJouNo: inwardJou,
                             purInvNo: rawPurInvNo,
-                            paymentNo: "-",
+                            paymentNo: paymentInvoiceNo,
                             paymentAmt: paidAmt,
                             status: (!isCancelled && isPaymentDone) ? "COMPLETED" : "NOT COMPLETED",
                             orderDate: item.Ledger_Date ? dayjs(item.Ledger_Date).format("YYYY-MM-DD") : dayjs().format("YYYY-MM-DD"),
@@ -445,6 +451,9 @@ const PurchaseDelivery: React.FC = () => {
                             if (r.purInvNo && r.purInvNo !== "-" && !invNos.includes(r.purInvNo)) {
                                 invNos.push(r.purInvNo);
                             }
+                            if (r.paymentNo && r.paymentNo !== "-" && !batches.includes("__skip__")) {
+                                // collected below
+                            }
                             if (r.batch && r.batch !== "-" && !batches.includes(r.batch)) {
                                 batches.push(r.batch);
                             }
@@ -474,6 +483,9 @@ const PurchaseDelivery: React.FC = () => {
                             qualityCondition: it.Grade_Item_Group || "Standard",
                         }));
 
+                        const payNos = Array.from(
+                            new Set(rows.map((r) => r.paymentNo).filter((p): p is string => Boolean(p && p !== "-")))
+                        );
                         combinedLiveRows.push({
                             ...first,
                             sNo: cIdx++,
@@ -481,18 +493,18 @@ const PurchaseDelivery: React.FC = () => {
                             tonnageKg: sumKg,
                             inwardJouNo: inwardCount > 1 ? `${inwardCount} Inwards` : (inwardJous[0] || "-"),
                             purInvNo: invoiceCount > 1 ? `${invoiceCount} Invoices` : (invNos[0] || "-"),
-                            paymentNo: "-",
+                            paymentNo: payNos.length > 1 ? `${payNos.length} Payments` : (payNos[0] || "-"),
                             paymentAmt: sumPaid > 0 ? sumPaid : "",
                             batch: batchCount > 1 ? `${batchCount} Batches` : (batches[0] || "-"),
                             status: allDone ? "COMPLETED" : "NOT COMPLETED",
                             inwardCount,
                             invoiceCount,
-                            paymentCount: 0,
+                            paymentCount: payNos.length,
                             batchCount,
                             allBatches: batches,
                             allInwardJous: inwardJous,
                             allPurInvNos: invNos,
-                            allPaymentNos: [],
+                            allPaymentNos: payNos,
                             tripId: tripIds[0] || (first as any).tripId,
                             allTripIds: tripIds,
                             transId: transIds[0] ? String(transIds[0]) : (first as any).transId,
@@ -686,29 +698,103 @@ const PurchaseDelivery: React.FC = () => {
         });
     }, [data, selectedOrderOnly, liveOrderDeliveryMap, searchQuery, fromDate, toDate]);
 
+    // Resolve payment completion status against invoice amount using live onlinePaymentMap
+    const getRowPaymentStatus = React.useCallback(
+        (row: PurchaseDeliveryItem): "COMPLETED" | "NOT COMPLETED" => {
+            if (!row.purInvNo || row.purInvNo === "-") {
+                return "NOT COMPLETED";
+            }
+
+            const lookupKeys = new Set<string>();
+            const addKey = (val: any) => {
+                if (val === undefined || val === null || val === "" || val === "-") return;
+                const str = String(val).trim();
+                if (/^\d+$/.test(str) && Number(str) > 0) {
+                    lookupKeys.add(str);
+                }
+            };
+            addKey((row as any).PIN_Id);
+            addKey(row.transId);
+            addKey((row as any).Trans_Id);
+            (row.allTransIds || []).forEach(addKey);
+            (row.invoiceDetails || []).forEach((inv: any) => {
+                addKey(inv.PIN_Id);
+                addKey(inv.transId);
+                addKey(inv.Trans_Id);
+            });
+
+            const keys = Array.from(lookupKeys);
+            const hasLoadedAny = keys.some((k) => onlinePaymentMap[k] !== undefined);
+            if (hasLoadedAny) {
+                const livePayments: PurchasePaymentListItem[] = [];
+                const seenPay = new Set<string>();
+                keys.forEach((k) => {
+                    const arr = onlinePaymentMap[k];
+                    if (Array.isArray(arr)) {
+                        arr.forEach((p) => {
+                            const sig = `${p.Trans_Id || ""}_${p.Invoice_no || ""}_${p.Dr_Amount || 0}_${p.Cr_Amount || 0}`;
+                            if (!seenPay.has(sig)) {
+                                seenPay.add(sig);
+                                livePayments.push(p);
+                            }
+                        });
+                    }
+                });
+
+                if (livePayments.length === 0) {
+                    return "NOT COMPLETED";
+                }
+
+                const totalPaid = livePayments.reduce(
+                    (sum, p) => sum + (Number(p.Dr_Amount) || Number(p.Cr_Amount) || 0),
+                    0
+                );
+                if (totalPaid <= 0) {
+                    return "NOT COMPLETED";
+                }
+
+                const totalInvoiceAmt =
+                    (row.invoiceDetails || []).reduce((sum: number, inv: any) => {
+                        const amt = Number(inv.amount);
+                        return sum + (!isNaN(amt) && amt > 0 ? amt : 0);
+                    }, 0) ||
+                    Number((row as any).Purchase_Inv_Amount) ||
+                    0;
+
+                if (totalInvoiceAmt > 0) {
+                    return totalPaid >= totalInvoiceAmt - 1 ? "COMPLETED" : "NOT COMPLETED";
+                }
+                return row.status === "COMPLETED" ? "COMPLETED" : "NOT COMPLETED";
+            }
+
+            return row.status === "COMPLETED" ? "COMPLETED" : "NOT COMPLETED";
+        },
+        [onlinePaymentMap]
+    );
+
     // Quick status counts derived from baseFilteredData
     const statusCounts = useMemo(() => {
         const all = baseFilteredData.length;
-        const completed = baseFilteredData.filter((i) => i.status === "COMPLETED").length;
+        const completed = baseFilteredData.filter((i) => getRowPaymentStatus(i) === "COMPLETED").length;
         const notCompleted = all - completed;
         return { all, completed, notCompleted };
-    }, [baseFilteredData]);
+    }, [baseFilteredData, getRowPaymentStatus]);
 
     // Final filtered dataset applying the activeStatusFilter
     const filteredData = useMemo(() => {
         if (activeStatusFilter === "COMPLETED") {
-            return baseFilteredData.filter((item) => item.status === "COMPLETED");
+            return baseFilteredData.filter((item) => getRowPaymentStatus(item) === "COMPLETED");
         }
         if (activeStatusFilter === "NOT_COMPLETED") {
-            return baseFilteredData.filter((item) => item.status !== "COMPLETED");
+            return baseFilteredData.filter((item) => getRowPaymentStatus(item) !== "COMPLETED");
         }
         return baseFilteredData;
-    }, [baseFilteredData, activeStatusFilter]);
+    }, [baseFilteredData, activeStatusFilter, getRowPaymentStatus]);
 
     // Metrics summary
     const metrics = useMemo(() => {
         const total = filteredData.length;
-        const completed = filteredData.filter((i) => i.status === "COMPLETED").length;
+        const completed = filteredData.filter((i) => getRowPaymentStatus(i) === "COMPLETED").length;
         const notCompleted = total - completed;
         const completionRate = total > 0 ? Math.round((completed / total) * 100) : 0;
 
@@ -772,20 +858,18 @@ const PurchaseDelivery: React.FC = () => {
                 const str = String(val).trim();
                 if (/^\d+$/.test(str) && Number(str) > 0) {
                     candidateTransIds.add(str);
-                    return;
-                }
-                const match = str.match(/\d+$/);
-                if (match && match[0] && Number(match[0]) > 0) {
-                    candidateTransIds.add(match[0]);
                 }
             };
 
+            inspect((row as any).PIN_Id);
             inspect(row.transId);
             inspect((row as any).Trans_Id);
-            inspect((row as any).PIN_Id);
-            inspect(row.purInvNo);
             (row.allTransIds || []).forEach(inspect);
-            (row.allPurInvNos || []).forEach(inspect);
+            (row.invoiceDetails || []).forEach((inv: any) => {
+                inspect(inv.PIN_Id);
+                inspect(inv.transId);
+                inspect(inv.Trans_Id);
+            });
         });
 
         const unCachedIds = Array.from(candidateTransIds).filter((tId) => !onlinePaymentMap[tId]);
@@ -1431,16 +1515,16 @@ const PurchaseDelivery: React.FC = () => {
                                     <TableCell align="right" sx={{ width: "6.5%" }}>
                                         Qty (KG)
                                     </TableCell>
-                                    <TableCell sx={{ width: "9.2%" }}>
+                                    <TableCell align="center" sx={{ width: "9.2%" }}>
                                         Pur .order no
                                     </TableCell>
                                     <TableCell align="center" sx={{ width: "9.5%" }}>
                                         Inward Jou no
                                     </TableCell>
-                                    <TableCell sx={{ width: "10.5%" }}>
+                                    <TableCell align="center" sx={{ width: "10.5%" }}>
                                         Pur Inv no
                                     </TableCell>
-                                    <TableCell sx={{ width: "11.5%" }}>
+                                    <TableCell align="center" sx={{ width: "11.5%" }}>
                                         Payment inv no
                                     </TableCell>
                                     <TableCell align="center" sx={{ width: "7.8%" }}>
@@ -1501,10 +1585,10 @@ const PurchaseDelivery: React.FC = () => {
                                     >
                                         {metrics.totalTonnageKg > 0 ? formatKgOnly(metrics.totalTonnageKg) : "-"}
                                     </TableCell>
-                                    <TableCell> </TableCell>
                                     <TableCell align="center"> </TableCell>
-                                    <TableCell> </TableCell>
-                                    <TableCell> </TableCell>
+                                    <TableCell align="center"> </TableCell>
+                                    <TableCell align="center"> </TableCell>
+                                    <TableCell align="center"> </TableCell>
                                     <TableCell align="center">
                                         <Chip
                                             size="small"
@@ -1527,7 +1611,8 @@ const PurchaseDelivery: React.FC = () => {
                             <TableBody>
                                 {paginatedData.length > 0 ? (
                                     paginatedData.map((row, idx) => {
-                                        const isCompleted = row.status === "COMPLETED";
+                                        const rowStatus = getRowPaymentStatus(row);
+                                        const isCompleted = rowStatus === "COMPLETED";
                                         const { tons: rowTons, kg: rowKg } = extractTonsAndKg(row.tonnage, row.tonnageKg);
 
                                         return (
@@ -1742,6 +1827,7 @@ const PurchaseDelivery: React.FC = () => {
 
                                                 {/* PUR .ORDER NO */}
                                                 <TableCell
+                                                    align="center"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         handleOpenDetails(row, 0);
@@ -1854,7 +1940,7 @@ const PurchaseDelivery: React.FC = () => {
 
                                                 {/* PUR INV NO */}
                                                 <TableCell
-                                                    align={row.invoiceCount && row.invoiceCount > 1 ? "center" : "left"}
+                                                    align="center"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         handleOpenDetails(row, 2);
@@ -1925,12 +2011,7 @@ const PurchaseDelivery: React.FC = () => {
 
                                                 {/* PAYMENT INVOICE */}
                                                 <TableCell
-                                                    align={(() => {
-                                                        const rowTransId = row.transId ? String(row.transId).trim() : "";
-                                                        const livePayments = rowTransId ? onlinePaymentMap[rowTransId] : undefined;
-                                                        const count = livePayments ? livePayments.length : (row.paymentCount || (row.paymentNo && row.paymentNo !== "-" ? 1 : 0));
-                                                        return count > 1 ? "center" : "left";
-                                                    })()}
+                                                    align="center"
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         handleOpenDetails(row, 3);
@@ -1949,8 +2030,16 @@ const PurchaseDelivery: React.FC = () => {
                                                     }}
                                                 >
                                                     {(() => {
-                                                        const rowTransId = row.transId ? String(row.transId).trim() : "";
-                                                        const livePayments = rowTransId ? onlinePaymentMap[rowTransId] : undefined;
+                                                        const lookupKeys = [
+                                                            (row as any).PIN_Id,
+                                                            row.transId,
+                                                            ...(row.allTransIds || []),
+                                                        ]
+                                                            .map((v) => (v !== undefined && v !== null ? String(v).trim() : ""))
+                                                            .filter(Boolean);
+                                                        const livePayments = lookupKeys
+                                                            .map((k) => onlinePaymentMap[k])
+                                                            .find((arr) => Array.isArray(arr) && arr.length > 0);
 
                                                         if (livePayments && livePayments.length > 0) {
                                                             if (livePayments.length > 1) {
@@ -2082,7 +2171,7 @@ const PurchaseDelivery: React.FC = () => {
                                                                 <AccessTimeIcon sx={{ fontSize: 13 }} />
                                                             )
                                                         }
-                                                        label={row.status}
+                                                        label={rowStatus}
                                                         sx={{
                                                             fontWeight: 800,
                                                             fontSize: "0.64rem",

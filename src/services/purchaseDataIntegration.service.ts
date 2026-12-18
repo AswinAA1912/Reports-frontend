@@ -888,6 +888,8 @@ export const buildPurchaseItemPaymentDataset = (
         (poRows || []).forEach((row) => {
             const key = cleanStr(
                 row.invoice_no ||
+                (row as any).Po_Inv_No ||
+                (row as any).PO_No ||
                 (row as any).Invoice_No ||
                 (row as any).voucher_no ||
                 (row as any).order_no ||
@@ -915,6 +917,8 @@ export const buildPurchaseItemPaymentDataset = (
                 const candidates = [
                     it.Trans_Id,
                     it.trans_id,
+                    it.PO_Id,
+                    it.Po_Id,
                     it.Id,
                     it.id,
                     it.OrderId,
@@ -922,6 +926,8 @@ export const buildPurchaseItemPaymentDataset = (
                     it.order_no,
                     it.Order_No,
                     it.invoice_no,
+                    it.Po_Inv_No,
+                    it.PO_No,
                     it.Invoice_No,
                     it.voucher_no,
                 ];
@@ -1524,6 +1530,11 @@ export const buildPurchaseDeliveryDataset = (
                             purInvoiceList.push(resolvedPurInv);
                         }
 
+                        const pNo = cleanStr((inv as any).paymentNo || pMatch?.invoice_no || "");
+                        if (pNo && pNo !== "-" && !paymentNos.includes(pNo)) {
+                            paymentNos.push(pNo);
+                        }
+
                         const numPaid = parseNum(effectivePaid);
                         const itemPaidDone = Boolean(
                             numPaid > 0 && (
@@ -1566,8 +1577,13 @@ export const buildPurchaseDeliveryDataset = (
                         ? `${invoiceCount} Invoices`
                         : (actualPurInvNos[0] || "-");
 
-                    // User requested Payment inv to be empty as of now since payment datas are not given yet
-                    const paymentDisplay = "-";
+                    if (paymentNos.length === 0 && cleanStr(order.paymentNo) && order.paymentNo !== "-") {
+                        paymentNos.push(cleanStr(order.paymentNo));
+                    }
+                    const paymentCount = paymentNos.length;
+                    const paymentDisplay = paymentCount > 1
+                        ? `${paymentCount} Payments`
+                        : (paymentNos[0] || "-");
 
                     const batchDisplay = batchCount > 1
                         ? `${batchCount} Batches`
@@ -1619,10 +1635,30 @@ export const buildPurchaseDeliveryDataset = (
 
                     // Pre-format Invoice records for Tab 3
                     const invoiceDisplayList = actualPurInvNos.length > 0 ? actualPurInvNos : invoiceNos;
+                    const invByNoMap = new Map<string, any>();
+                    (invRows || []).forEach((ir: any) => {
+                        const k = cleanStr(ir.invoice_no || ir.Invoice_No || ir.Ref_Brokers).toLowerCase();
+                        if (k && !invByNoMap.has(k)) invByNoMap.set(k, ir);
+                    });
+                    const matchedInvoiceTransIds: string[] = [];
                     const invoiceDetailsFormatted = invoiceDisplayList.map((invNo, idx) => {
                         const matchingInv = arrivedInvoices.find((i) => i.invoiceNo === invNo) || arrivedInvoices[idx];
+                        const rawInvRow = invByNoMap.get(cleanStr(invNo).toLowerCase());
+                        const invTransId = cleanStr(
+                            (matchingInv as any)?.transId ||
+                            (matchingInv as any)?.Trans_Id ||
+                            (matchingInv as any)?.PIN_Id ||
+                            rawInvRow?.Trans_Id ||
+                            rawInvRow?.PIN_Id ||
+                            rawInvRow?.Id
+                        );
+                        if (invTransId && !matchedInvoiceTransIds.includes(invTransId)) {
+                            matchedInvoiceTransIds.push(invTransId);
+                        }
                         return {
                             sNo: idx + 1,
+                            transId: invTransId || undefined,
+                            PIN_Id: invTransId || undefined,
                             vendor: retailerName,
                             voucherType: "Purchase Invoice",
                             branch: "SM AGRO",
@@ -1704,6 +1740,12 @@ export const buildPurchaseDeliveryDataset = (
                         billType: representativeBillType,
 
                         transId: order.transId,
+                        PO_Id: order.transId,
+                        OrderId: order.transId,
+                        allTransIds: Array.from(
+                            new Set([order.transId, ...matchedInvoiceTransIds].filter((v): v is string => Boolean(v)))
+                        ),
+                        PIN_Id: matchedInvoiceTransIds[0] || undefined,
                         retailerName,
                         partyAddress,
                         brokerName,
@@ -1715,13 +1757,13 @@ export const buildPurchaseDeliveryDataset = (
 
                         inwardCount,
                         invoiceCount,
-                        paymentCount: 0,
+                        paymentCount,
                         batchCount,
 
                         allBatches: batches,
                         allInwardJous: inwardJous,
                         allPurInvNos: actualPurInvNos,
-                        allPaymentNos: [],
+                        allPaymentNos: paymentNos,
                         tripId: tripIds[0] || (order as any).tripId || (order as any).Trip_Id,
                         allTripIds: tripIds,
 
@@ -1829,9 +1871,10 @@ export const buildPurchaseDeliveryDataset = (
             return;
         }
 
-        const matchedPo = (poRows || []).find((p) => {
-            const transId = cleanStr(p.Trans_Id || (p as any).OrderId || p.Id);
-            return (matchedTrip && matchedTrip.OrderId && cleanStr(matchedTrip.OrderId) === transId);
+        const matchedPo = (poRows || []).find((p: any) => {
+            const transId = cleanStr(p.Trans_Id || p.PO_Id || p.OrderId || p.Id);
+            const arrOrderId = cleanStr(matchedTrip?.OrderId || (arr as any).OrderId || (arr as any).Order_Id || (arr as any).PO_Id);
+            return Boolean(arrOrderId && transId && arrOrderId === transId);
         });
 
         const rawProd = cleanItemName(arr.Product_Name || matchedTrip?.Product_Name || "Item");
@@ -1839,26 +1882,60 @@ export const buildPurchaseDeliveryDataset = (
         const qtyKg = parseNum(arr.QTY ?? arr.KGS ?? matchedTrip?.QTY ?? matchedTrip?.KGS);
         const tonnageStr = qtyKg > 0 ? formatKgQuantity(qtyKg) : "-";
         const batchNo = cleanStr(arr.Batch_No || matchedTrip?.Batch_No) || "-";
-        const inwardJou = cleanStr(matchedTrip?.TR_INV_ID) || "-";
-        const purOrderNo = cleanStr(matchedPo?.invoice_no || (matchedPo as any)?.order_no || matchedTrip?.OrderId || "-");
+        const inwardJou = cleanStr(matchedTrip?.TR_INV_ID || (arr as any).TR_INV_ID || (arr as any).Inv_no || (arr as any).Inward_No) || "-";
+        const purOrderNo = cleanStr(
+            matchedPo?.invoice_no ||
+            (matchedPo as any)?.Po_Inv_No ||
+            (matchedPo as any)?.PO_No ||
+            (matchedPo as any)?.order_no ||
+            (matchedTrip as any)?.Po_Inv_No ||
+            (matchedTrip as any)?.PO_No ||
+            matchedTrip?.OrderId ||
+            (arr as any).Po_Inv_No ||
+            (arr as any).PO_No ||
+            (arr as any).OrderId ||
+            (arr as any).Order_Id ||
+            "-"
+        );
+
+        const rawPinStr = cleanStr(
+            (arr as any).Trans_Id ||
+            (arr as any).PIN_Id ||
+            (arr as any).PIN_Ids ||
+            (matchedTrip as any)?.PIN_Id ||
+            (matchedTrip as any)?.Trans_Id
+        );
+        const arrPinIds = rawPinStr
+            ? rawPinStr.split(",").map((s) => s.trim()).filter((s) => /^\d+$/.test(s) && Number(s) > 0)
+            : [];
+        const arrPinId = arrPinIds[0] || "";
+
+        const arrPurInvStr = cleanStr((arr as any).Purchase_Inv_No || (arr as any).Purchase_Inv_Nos || "");
+        const arrPurInvNos = arrPurInvStr
+            ? arrPurInvStr.split(",").map((s) => s.trim()).filter(Boolean)
+            : [];
 
         // Check invoices and payments
-        const invCandidate = cleanStr(matchedTrip?.TR_INV_ID || matchedTrip?.BillNo || arr.Batch_No);
+        const invCandidate = cleanStr(arrPurInvNos[0] || matchedTrip?.TR_INV_ID || matchedTrip?.BillNo || (arr as any).BillNo || arr.Batch_No);
         const invK = invCandidate.toLowerCase();
         const matchedPay = paymentsMap ? (
+            (arrPurInvNos[0] ? paymentsMap.get(arrPurInvNos[0].toLowerCase()) : undefined) ||
             paymentsMap.get(invK) ||
             paymentsMap.get(invK.replace(/^mia\//, "ps/")) ||
             paymentsMap.get(invK.replace(/^[a-z]+\//, "")) ||
             (purOrderNo !== "-" ? paymentsMap.get(purOrderNo.toLowerCase()) : undefined)
         ) : undefined;
 
-        const purInv = matchedPay?.invoice_no || (/^ps\//i.test(invCandidate) ? invCandidate : "-");
+        const purInv = arrPurInvNos.length > 1
+            ? `${arrPurInvNos.length} Invoices`
+            : (arrPurInvNos[0] || matchedPay?.invoice_no || (/^ps\//i.test(invCandidate) ? invCandidate : "-"));
         const paidAmt = matchedPay && parseNum(matchedPay.Debit_Amt) > 0 ? parseNum(matchedPay.Debit_Amt) : "";
         const isPaid = matchedPay ? parseNum(matchedPay.Bal_Amount) <= 0 && parseNum(matchedPay.Debit_Amt) > 0 : false;
         const status: "COMPLETED" | "NOT COMPLETED" = isPaid ? "COMPLETED" : "NOT COMPLETED";
 
         const arrivalDate = arr.Arrival_Date ? dayjs(arr.Arrival_Date).format("YYYY-MM-DD") : dayjs().format("YYYY-MM-DD");
-        const retailer = cleanStr(matchedPo?.Retailer_Name || (matchedPo as any)?.Party_Name || arr.FromLocation || "Party As Recorded");
+        const invDate = (arr as any).Purchase_Inv_Date ? dayjs((arr as any).Purchase_Inv_Date).format("YYYY-MM-DD") : arrivalDate;
+        const retailer = cleanStr(matchedPo?.Retailer_Name || (matchedPo as any)?.Party_Name || (arr as any).Concern || arr.FromLocation || "Party As Recorded");
         const location = cleanStr(arr.ToLocation || matchedTrip?.BatchLocation || "Smt Mill");
 
         const singleInwardDetail = [{
@@ -1868,7 +1945,7 @@ export const buildPurchaseDeliveryDataset = (
             location: location,
             arrivalDate: arrivalDate,
             itemName: rawProd,
-            concern: "SM AGRO",
+            concern: cleanStr((arr as any).Concern) || "SM AGRO",
             billNo: inwardJou,
             billDate: arrivalDate,
             quantity: Math.round(qtyKg / 50) || qtyKg,
@@ -1888,7 +1965,7 @@ export const buildPurchaseDeliveryDataset = (
             orderedQty: qtyKg,
             tonnage: tonnageStr,
             rate: matchedTrip?.Gst_Rate || "As recorded",
-            amount: matchedTrip?.Total_Value || "As recorded",
+            amount: (arr as any).Purchase_Inv_Amount || matchedTrip?.Total_Value || "As recorded",
             unit: "Bags",
             discount: "-",
             qualityCondition: "Standard",
@@ -1896,6 +1973,22 @@ export const buildPurchaseDeliveryDataset = (
 
         // Use the mapped BillType from matchedTrip
         const finalBillType = cleanStr(matchedTrip?.BillType || (arr as any).Bill_Type || (arr as any).BillType || "");
+        const resolvedPoId = cleanStr(
+            (matchedPo as any)?.PO_Id ||
+            matchedPo?.Trans_Id ||
+            matchedPo?.Id ||
+            (arr as any).PO_Id ||
+            (arr as any).Order_Id ||
+            (arr as any).OrderId ||
+            matchedTrip?.OrderId ||
+            ""
+        );
+        const allTransIdList = Array.from(
+            new Set([
+                ...arrPinIds,
+                resolvedPoId,
+            ].filter(Boolean))
+        );
 
         records.push({
             id: `arr-entry-${arrId}-${sNoCounter}`,
@@ -1915,7 +2008,11 @@ export const buildPurchaseDeliveryDataset = (
             orderDate: arrivalDate,
             billType: finalBillType || arrBillType,
 
-            transId: matchedPo ? cleanStr(matchedPo.Trans_Id || matchedPo.Id) : (arrTripId || undefined),
+            transId: arrPinId || (resolvedPoId || (arrTripId || undefined)),
+            PIN_Id: arrPinId || undefined,
+            PO_Id: resolvedPoId || undefined,
+            OrderId: resolvedPoId || undefined,
+            allTransIds: allTransIdList,
             retailerName: retailer,
             partyAddress: cleanStr((matchedPo as any)?.Party_Address || "-"),
             brokerName: cleanStr((matchedPo as any)?.Broker_Name || "-"),
@@ -1923,24 +2020,60 @@ export const buildPurchaseDeliveryDataset = (
             loadingDate: arrivalDate,
             tradeConfirmDate: arrivalDate,
             paymentCondition: "30 Days",
-            remarks: cleanStr(arr.Remarks || matchedTrip?.Narration || "-"),
+            remarks: cleanStr(arr.Remarks || (arr as any).Narration || matchedTrip?.Narration || "-"),
 
             inwardCount: 1,
-            invoiceCount: purInv !== "-" ? 1 : 0,
+            invoiceCount: arrPurInvNos.length > 0 ? arrPurInvNos.length : (purInv !== "-" ? 1 : 0),
             paymentCount: isPaid ? 1 : 0,
             batchCount: batchNo !== "-" ? 1 : 0,
 
             allBatches: batchNo !== "-" ? [batchNo] : [],
             allInwardJous: inwardJou !== "-" ? [inwardJou] : [],
-            allPurInvNos: purInv !== "-" ? [purInv] : [],
+            allPurInvNos: arrPurInvNos.length > 0 ? arrPurInvNos : (purInv !== "-" ? [purInv] : []),
             allPaymentNos: matchedPay?.invoice_no ? [matchedPay.invoice_no] : [],
             tripId: arrTripId,
             allTripIds: arrTripId ? [arrTripId] : [],
 
             poItems: singlePoItem,
             inwardDetails: singleInwardDetail,
-            invoiceDetails: [],
-            paymentDetails: [],
+            invoiceDetails: purInv !== "-" ? (arrPurInvNos.length > 0 ? arrPurInvNos : [purInv]).map((invNoStr, iIdx) => ({
+                sNo: iIdx + 1,
+                transId: arrPinIds[iIdx] || arrPinId || undefined,
+                PIN_Id: arrPinIds[iIdx] || arrPinId || undefined,
+                vendor: retailer,
+                voucherType: "Purchase Invoice",
+                branch: "SM AGRO",
+                entryDate: invDate,
+                billDate: invDate,
+                vouNo: invNoStr,
+                refNumber: cleanStr((arr as any).Ref_Po_Inv_No) || invNoStr,
+                refNo: cleanStr((arr as any).Ref_Po_Inv_No) || invNoStr,
+                itemName: rawProd,
+                rate: matchedTrip?.Gst_Rate || (arr as any).Gst_Rate || "As recorded",
+                billQty: qtyKg,
+                aclQty: qtyKg,
+                unit: "Bags",
+                amount: (arr as any).Purchase_Inv_Amount || paidAmt || matchedTrip?.Total_Value || "As recorded",
+                godown: location,
+                batch: batchNo,
+            })) : [],
+            paymentDetails: matchedPay?.invoice_no ? [{
+                sNo: 1,
+                date: arrivalDate,
+                billType: "EXPENSES / OTHERS (IN-DIRECT)",
+                voucher: matchedPay.invoice_no,
+                status: isPaid ? "Completed" : "Pending",
+                amount: paidAmt || "As recorded",
+                transactionType: "Cash / Bank Transfer",
+                approvedBy: cleanStr(arr.createdByGet || "ADMIN"),
+                narration: `Payment settlement for ${purInv !== "-" ? purInv : purOrderNo}`,
+                creditAccount: "Mill Cash",
+                debitAccount: retailer,
+                refInvoiceNo: purInv !== "-" ? purInv : purOrderNo,
+                debitAmt: paidAmt || 0,
+                creditAmt: matchedPay.Credit_Amt || paidAmt || 0,
+                balAmt: matchedPay.Bal_Amount || 0,
+            }] : [],
             transportDetails: {
                 name: "Direct Logistics",
                 vehicleNo: cleanStr(arr.Vehicle_No || matchedTrip?.Vehicle_No || "-"),
@@ -2114,7 +2247,8 @@ export const buildPurchaseDeliveryDataset = (
             id: `pd-fallback-${sNoCounter}`,
             sNo: sNoCounter++,
             transId: cleanStr((first.data as any).Trans_Id || (first.data as any).trans_id || (first.data as any).OrderId || ""),
-            OrderId: (first.data as any).OrderId || (first.data as any).Trans_Id,
+            PO_Id: (first.data as any).PO_Id || (first.data as any).OrderId || (first.data as any).Order_Id || undefined,
+            OrderId: (first.data as any).OrderId || (first.data as any).PO_Id || (first.data as any).Trans_Id,
             stockGroup: resolveGroup(first.data, rawProduct, (first.data as any).Product_Id),
             inwardItem: cleanItemName(rawProduct),
             batch: batchCount > 1 ? `${batchCount} Batches` : (batches[0] || "-"),

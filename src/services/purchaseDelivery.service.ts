@@ -146,6 +146,8 @@ export interface PurchaseDeliveryItem {
   tripId?: string | number;
   allTripIds?: (string | number)[];
   allTransIds?: (string | number)[];
+  PIN_Id?: string;
+  PO_Id?: string | number;
   OrderId?: string | number;
 
   poItems?: any[];

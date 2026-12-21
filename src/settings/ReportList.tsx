@@ -35,8 +35,9 @@ type TemplateType = {
 type ReportItem = {
     Report_Id: number;
     Report_Name: string;
-    Mobile?: number | boolean;
-    mobile?: number | boolean;
+    Mobile?: number | boolean | string;
+    mobile?: number | boolean | string;
+    isMobile?: boolean;
     templates: TemplateType[];
     CreatedBy: number;
     CreatedByName: string;
@@ -109,6 +110,16 @@ const ReportList: React.FC = () => {
         } catch (err) {
             toast.error("Delete Failed");
         }
+    };
+
+    const isMobileTemplate = (report: ReportItem) => {
+        const value = report.isMobile ?? report.Mobile ?? report.mobile;
+        return (
+            value === 1 ||
+            value === true ||
+            value === "1" ||
+            String(value).trim().toLowerCase() === "true"
+        );
     };
 
     const formatDateTime = (dateString: string) => {
@@ -229,6 +240,7 @@ const ReportList: React.FC = () => {
                                         <TableCell>Parent Report</TableCell>
                                         <TableCell>Template Name</TableCell>
                                         <TableCell>Type</TableCell>
+                                        <TableCell align="center">Mobile</TableCell>
                                         <TableCell>Created By</TableCell>
                                         <TableCell>Created At</TableCell>
                                         <TableCell align="center">Action</TableCell>
@@ -259,7 +271,7 @@ const ReportList: React.FC = () => {
                                                     </IconButton>
                                                 </TableCell>
 
-                                                <TableCell colSpan={6}>
+                                                <TableCell colSpan={7}>
                                                     <Typography fontWeight={600}>
                                                         {parent}
                                                     </Typography>
@@ -288,12 +300,6 @@ const ReportList: React.FC = () => {
                                                             {/* 3️⃣ Template Name */}
                                                             <TableCell sx={{ fontWeight: 500 }}>
                                                                 {report.Report_Name}
-                                                                {(report.Mobile === 1 ||
-                                                                    report.Mobile === true ||
-                                                                    report.mobile === 1 ||
-                                                                    report.mobile === true)
-                                                                    ? " *"
-                                                                    : ""}
                                                             </TableCell>
 
                                                             {/* 4️⃣ Type */}
@@ -317,6 +323,28 @@ const ReportList: React.FC = () => {
                                                                     }}
                                                                 >
                                                                     {type.Report_Type}
+                                                                </Typography>
+                                                            </TableCell>
+
+                                                            {/* 5️⃣ Mobile */}
+                                                            <TableCell align="center">
+                                                                <Typography
+                                                                    sx={{
+                                                                        px: 1.5,
+                                                                        py: 0.5,
+                                                                        borderRadius: 1,
+                                                                        display: "inline-block",
+                                                                        backgroundColor: isMobileTemplate(report)
+                                                                            ? "#DCFCE7"
+                                                                            : "#F1F5F9",
+                                                                        color: isMobileTemplate(report)
+                                                                            ? "#166534"
+                                                                            : "#64748B",
+                                                                        fontSize: 13,
+                                                                        fontWeight: 600
+                                                                    }}
+                                                                >
+                                                                    {isMobileTemplate(report) ? "Yes" : "No"}
                                                                 </Typography>
                                                             </TableCell>
                                                             <TableCell>

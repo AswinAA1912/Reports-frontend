@@ -1935,17 +1935,22 @@ export const buildPurchaseDeliveryDataset = (
 
         const arrivalDate = arr.Arrival_Date ? dayjs(arr.Arrival_Date).format("YYYY-MM-DD") : dayjs().format("YYYY-MM-DD");
         const invDate = (arr as any).Purchase_Inv_Date ? dayjs((arr as any).Purchase_Inv_Date).format("YYYY-MM-DD") : arrivalDate;
-        const retailer = cleanStr(matchedPo?.Retailer_Name || (matchedPo as any)?.Party_Name || (arr as any).Concern || arr.FromLocation || "Party As Recorded");
-        const location = cleanStr(arr.ToLocation || matchedTrip?.BatchLocation || "Smt Mill");
+        const retailer = cleanStr(matchedPo?.Retailer_Name || (matchedPo as any)?.Party_Name || (arr as any).Concern) || "-";
+        const fromLocation = cleanStr(arr.FromLocation || (matchedTrip as any)?.FromLocation) || "-";
+        const location = cleanStr(arr.ToLocation || matchedTrip?.BatchLocation) || "-";
 
         const singleInwardDetail = [{
             sNo: 1,
             tripId: arrTripId || arrId,
             Trip_Id: arrTripId || arrId,
-            location: location,
+            fromLocation,
+            fromGodown: fromLocation,
+            toLocation: location,
+            toGodown: location,
+            location: fromLocation,
             arrivalDate: arrivalDate,
             itemName: rawProd,
-            concern: cleanStr((arr as any).Concern) || "SM AGRO",
+            concern: cleanStr((arr as any).Concern) || "-",
             billNo: inwardJou,
             billDate: arrivalDate,
             quantity: Math.round(qtyKg / 50) || qtyKg,
@@ -2263,7 +2268,7 @@ export const buildPurchaseDeliveryDataset = (
             status: isPaymentDone ? "COMPLETED" : "NOT COMPLETED",
             orderDate: cleanStr((first.data as any).Ledger_Date || (first.data as any).Ledger_date),
 
-            retailerName: retailerName || "Party As Recorded",
+            retailerName: retailerName || "-",
             inwardCount,
             invoiceCount,
             paymentCount,
@@ -2326,7 +2331,7 @@ export const buildPurchaseDeliveryDataset = (
 
         const singleInvoiceDetail = {
             sNo: 1,
-            vendor: r.retailerName || "Party As Recorded",
+            vendor: r.retailerName || "-",
             voucherType: "Purchase Invoice",
             branch: "SM AGRO",
             entryDate: r.orderDate || dayjs().format("YYYY-MM-DD"),

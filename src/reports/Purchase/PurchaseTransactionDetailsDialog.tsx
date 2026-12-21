@@ -622,41 +622,60 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
 
     if (!item) return null;
 
+    const hasPurchaseOrder = Boolean(
+        (item.purOrderNo && item.purOrderNo !== "-") ||
+        (extraOrderDetails && extraOrderDetails.length > 0)
+    );
+
     // Derived fields from item & extraOrderDetails
     const extraFirst = extraOrderDetails && extraOrderDetails.length > 0 ? extraOrderDetails[0] : null;
 
-    const retailerName =
-        extraFirst?.Retailer_Name ||
-        item.retailerName ||
-        (item as any).supplierName ||
-        "Party Name As Recorded";
+    const retailerName = hasPurchaseOrder
+        ? (
+            extraFirst?.Retailer_Name ||
+            (item.retailerName && item.retailerName !== "Party As Recorded" ? item.retailerName : "") ||
+            (item as any).supplierName ||
+            "-"
+        )
+        : "-";
 
-    const partyAddress =
-        extraFirst?.Reatailer_Address ||
-        extraFirst?.Party_Address ||
-        item.partyAddress ||
-        (extraFirst?.Reatailer_City ? `${extraFirst.Reatailer_City}, Tamil Nadu` : "-");
+    const partyAddress = hasPurchaseOrder
+        ? (
+            extraFirst?.Reatailer_Address ||
+            extraFirst?.Party_Address ||
+            item.partyAddress ||
+            (extraFirst?.Reatailer_City ? `${extraFirst.Reatailer_City}, Tamil Nadu` : "-")
+        )
+        : "-";
 
-    const loadingDate = formatDisplayDate(
-        item.loadingDate ||
-        extraFirst?.Loading_Date ||
-        extraFirst?.Ledger_Date ||
-        item.orderDate
-    );
-    const tradeConfirmDate = formatDisplayDate(
-        item.tradeConfirmDate ||
-        extraFirst?.TradeConfirmDate ||
-        extraFirst?.Ledger_Date ||
-        item.orderDate
-    );
-    const ownerName = item.ownerName || extraFirst?.Created_By || "ADMIN";
-    const brokerName = item.brokerName || extraFirst?.Brokerage || "-";
-    const paymentCondition = item.paymentCondition || "30 Days";
-    const remarks = item.remarks || extraFirst?.Narration || "-";
+    const loadingDate = hasPurchaseOrder
+        ? formatDisplayDate(
+            item.loadingDate ||
+            extraFirst?.Loading_Date ||
+            extraFirst?.Ledger_Date ||
+            item.orderDate
+        )
+        : "-";
+    const tradeConfirmDate = hasPurchaseOrder
+        ? formatDisplayDate(
+            item.tradeConfirmDate ||
+            extraFirst?.TradeConfirmDate ||
+            extraFirst?.Ledger_Date ||
+            item.orderDate
+        )
+        : "-";
+    const ownerName = hasPurchaseOrder ? (item.ownerName || extraFirst?.Created_By || "-") : "-";
+    const brokerName = hasPurchaseOrder ? (item.brokerName || extraFirst?.Brokerage || "-") : "-";
+    const paymentCondition = hasPurchaseOrder ? (item.paymentCondition || "-") : "-";
+    const remarks = hasPurchaseOrder ? (item.remarks || extraFirst?.Narration || "-") : "-";
 
     // All PO items to display in Tab 0 (Order Preview)
     // Merges all sources (siblingRows, item.poItems, extraOrderDetails) so all distinct products are always shown
     const displayPoItems = (() => {
+        if (!hasPurchaseOrder) {
+            return [];
+        }
+
         const itemMap = new Map<string, any>();
 
         const getNormKey = (name: string): string =>
@@ -766,8 +785,8 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                 itemName: item.inwardItem,
                 orderedQty: item.tonnageKg || 0,
                 tonnage: item.tonnage || "-",
-                rate: "As recorded",
-                amount: "As recorded",
+                rate: "-",
+                amount: "-",
                 unit: "Bags",
                 discount: "-",
                 qualityCondition: "Standard",
@@ -781,65 +800,74 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
         if (item.inwardDetails && item.inwardDetails.length > 0) {
             baseRows = item.inwardDetails;
         } else if (siblingRows.length > 1) {
-            baseRows = siblingRows;
-        } else {
-            const inwardJouList = item.allInwardJous && item.allInwardJous.length > 0
-                ? item.allInwardJous
-                : [String(item.inwardJouNo || "-")];
+            baseRows = siblingRows.filter((s) => s.inwardJouNo && s.inwardJouNo !== "-");
+        } else if (item.allInwardJous && item.allInwardJous.length > 0) {
             const batches = item.allBatches && item.allBatches.length > 0 ? item.allBatches : [item.batch || "-"];
-            baseRows = inwardJouList.map((jou, idx) => ({
-                billNo: jou !== "-" ? jou : "-",
-                batch: batches[idx] || batches[0] || "-",
-            }));
+            baseRows = item.allInwardJous
+                .filter((jou) => jou && jou !== "-")
+                .map((jou, idx) => ({
+                    billNo: jou,
+                    batch: batches[idx] || batches[0] || "-",
+                }));
+        } else if (item.inwardJouNo && item.inwardJouNo !== "-") {
+            baseRows = [{
+                billNo: String(item.inwardJouNo),
+                batch: item.batch || "-",
+            }];
         }
 
-        return baseRows.map((inw: any, idx: number) => {
-            const rowTonnageKg = inw.tonnageKg || (inw.quantity && typeof inw.quantity === "number" ? inw.quantity : (item.tonnageKg || 0));
-            const stockItem = inw.itemName || inw.stockItem || item.inwardItem || "-";
-            const stockGroup = inw.stockGroup || inw.stock_group || inw.group || (inw as any).Stock_Group || item.stockGroup || (stockItem !== "-" ? deriveStockGroup(stockItem) : "-") || "-";
+        return baseRows
+            .map((inw: any, idx: number) => {
+                const rowTonnageKg = inw.tonnageKg || (inw.quantity && typeof inw.quantity === "number" ? inw.quantity : (item.tonnageKg || 0));
+                const stockItem = inw.itemName || inw.stockItem || item.inwardItem || "-";
+                const stockGroup = inw.stockGroup || inw.stock_group || inw.group || (inw as any).Stock_Group || item.stockGroup || (stockItem !== "-" ? deriveStockGroup(stockItem) : "-") || "-";
 
-            // Resolve Trip_Id and check if Reporting_Online_Trip_Arrival_List returned arrival details
-            const rowTripId = resolveInwardTripId(inw);
-            const liveArrival = rowTripId ? tripArrivalMap[rowTripId] : null;
-            const liveFirstDetail = liveArrival?.details && liveArrival.details.length > 0 ? liveArrival.details[0] : null;
+                // Resolve Trip_Id and check if Reporting_Online_Trip_Arrival_List returned arrival details
+                const rowTripId = resolveInwardTripId(inw);
+                const liveArrival = rowTripId ? tripArrivalMap[rowTripId] : null;
+                const liveFirstDetail = liveArrival?.details && liveArrival.details.length > 0 ? liveArrival.details[0] : null;
 
-            // Use live details if available from dataset 1
-            const effectiveDate = liveFirstDetail?.Stock_Journal_date
-                ? formatDisplayDate(liveFirstDetail.Stock_Journal_date)
-                : formatDisplayDate(inw.arrivalDate || inw.entryDate || inw.date || inw.orderDate || item.orderDate || loadingDate);
-            const effectiveVouNo = liveFirstDetail?.Journal_no
-                ? String(liveFirstDetail.Journal_no)
-                : ((inw.billNo && inw.billNo !== "-") ? String(inw.billNo) : ((inw.inwardJouNo && inw.inwardJouNo !== "-") ? String(inw.inwardJouNo) : (item.inwardJouNo && item.inwardJouNo !== "-" ? item.inwardJouNo : "-")));
-            const effectiveVouType = liveFirstDetail?.Stock_Journal_Voucher_type || liveFirstDetail?.Bill_type || inw.voucherType || inw.billType || "ON_M_OUTWARDS";
-            const effectiveNarr = liveFirstDetail?.Narration || inw.narration || inw.narr || inw.remarks || item.remarks || extraFirst?.Narration || "-";
+                // Use live details if available from dataset 1
+                const effectiveDate = liveFirstDetail?.Stock_Journal_date
+                    ? formatDisplayDate(liveFirstDetail.Stock_Journal_date)
+                    : formatDisplayDate(inw.arrivalDate || inw.entryDate || inw.date || inw.orderDate || item.orderDate || loadingDate);
+                const effectiveVouNo = liveFirstDetail?.Journal_no
+                    ? String(liveFirstDetail.Journal_no)
+                    : ((inw.billNo && inw.billNo !== "-") ? String(inw.billNo) : ((inw.inwardJouNo && inw.inwardJouNo !== "-") ? String(inw.inwardJouNo) : (item.inwardJouNo && item.inwardJouNo !== "-" ? item.inwardJouNo : "-")));
+                const effectiveVouType = liveFirstDetail?.Stock_Journal_Voucher_type || liveFirstDetail?.Bill_type || inw.voucherType || inw.billType || "-";
+                const effectiveNarr = liveFirstDetail?.Narration || inw.narration || inw.narr || inw.remarks || item.remarks || extraFirst?.Narration || "-";
 
-            return {
-                sNo: idx + 1,
-                tripId: rowTripId || inw.tripId || inw.Trip_Id,
-                Trip_Id: rowTripId || inw.tripId || inw.Trip_Id,
-                entryDate: effectiveDate,
-                vehicleNo: inw.vehicleNo || inw.inwardVehicle || inw.transportDetails?.vehicleNo || item.transportDetails?.vehicleNo || (item as any).vehicleNo || "-",
-                vouType: effectiveVouType,
-                vouNo: effectiveVouNo,
-                retailerName: inw.retailerName || retailerName || (item as any).retailerName || "-",
-                narr: effectiveNarr,
-                stockItem,
-                stockGroup,
-                qty: inw.quantity ? `${inw.quantity} ${inw.unit || "Bags"}` : (rowTonnageKg ? formatKgQuantity(rowTonnageKg) : "-"),
-                batch: inw.batch || inw.batchNo || item.batch || "-",
-                rate: inw.rate !== undefined && inw.rate !== "As recorded" ? (typeof inw.rate === "number" ? formatCurrency(inw.rate) : inw.rate) : (inw.billedRate || "As recorded"),
-                amount: inw.amount !== undefined && inw.amount !== "As recorded" ? formatCurrency(inw.amount) : (inw.paymentAmt ? formatCurrency(inw.paymentAmt) : (item.paymentAmt ? formatCurrency(item.paymentAmt) : "As recorded")),
-                fromGodown: inw.fromLocation || inw.fromGodown || inw.location || (extraFirst as any)?.Godown_Name || "-",
-                toGodown: inw.toGodown || inw.batchLocation || (extraFirst as any)?.To_Godown || "-",
-                startTime: inw.startTime || "-",
-                endTime: inw.endTime || "-",
-                startKms: inw.startKms || "-",
-                endKms: inw.endKms || "-",
-                staffInvolved: inw.staffInvolved || inw.staff || inw.driver || ownerName || "-",
-                balPurOrderTonnage: inw.balPurOrderTonnage || inw.balTonnage || "-",
-                rowTonnageKg,
-            };
-        });
+                const hasData = Boolean(liveFirstDetail || (effectiveVouNo && effectiveVouNo !== "-") || rowTripId);
+                if (!hasData) return null;
+
+                return {
+                    sNo: idx + 1,
+                    tripId: rowTripId || inw.tripId || inw.Trip_Id,
+                    Trip_Id: rowTripId || inw.tripId || inw.Trip_Id,
+                    entryDate: effectiveDate,
+                    vehicleNo: inw.vehicleNo || inw.inwardVehicle || inw.transportDetails?.vehicleNo || item.transportDetails?.vehicleNo || (item as any).vehicleNo || "-",
+                    vouType: effectiveVouType,
+                    vouNo: effectiveVouNo,
+                    retailerName: inw.retailerName || (retailerName !== "-" ? retailerName : (item as any).retailerName) || "-",
+                    narr: effectiveNarr,
+                    stockItem,
+                    stockGroup,
+                    qty: inw.quantity ? `${inw.quantity} ${inw.unit || "Bags"}` : (rowTonnageKg ? formatKgQuantity(rowTonnageKg) : "-"),
+                    batch: inw.batch || inw.batchNo || item.batch || "-",
+                    rate: inw.rate !== undefined && inw.rate !== "As recorded" ? (typeof inw.rate === "number" ? formatCurrency(inw.rate) : inw.rate) : (inw.billedRate && inw.billedRate !== "As recorded" ? inw.billedRate : "-"),
+                    amount: inw.amount !== undefined && inw.amount !== "As recorded" ? formatCurrency(inw.amount) : (inw.paymentAmt ? formatCurrency(inw.paymentAmt) : (item.paymentAmt ? formatCurrency(item.paymentAmt) : "-")),
+                    fromGodown: liveFirstDetail?.FROM_Godown || liveFirstDetail?.From_Godown || liveFirstDetail?.FromLocation || inw.fromLocation || inw.fromGodown || inw.location || (extraFirst as any)?.Godown_Name || "-",
+                    toGodown: liveFirstDetail?.TO_Godown || liveFirstDetail?.To_Godown || liveFirstDetail?.ToLocation || inw.toGodown || inw.toLocation || inw.batchLocation || (extraFirst as any)?.To_Godown || "-",
+                    startTime: inw.startTime || "-",
+                    endTime: inw.endTime || "-",
+                    startKms: inw.startKms || "-",
+                    endKms: inw.endKms || "-",
+                    staffInvolved: inw.staffInvolved || inw.staff || inw.driver || ownerName || "-",
+                    balPurOrderTonnage: inw.balPurOrderTonnage || inw.balTonnage || "-",
+                    rowTonnageKg,
+                };
+            })
+            .filter(Boolean) as any[];
     })();
 
     // Purchase Invoice records to display in Tab 2 (Pur invoice - 25 columns matching photo)
@@ -848,21 +876,26 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
         if (item.invoiceDetails && item.invoiceDetails.length > 0) {
             baseRows = item.invoiceDetails;
         } else if (siblingRows.length > 1) {
-            baseRows = siblingRows;
-        } else {
-            const invoiceList = item.allPurInvNos && item.allPurInvNos.length > 0
-                ? item.allPurInvNos
-                : [item.purInvNo || "-"];
+            baseRows = siblingRows.filter((s) => (s.purInvNo && s.purInvNo !== "-") || (s as any).PIN_Id);
+        } else if (item.allPurInvNos && item.allPurInvNos.length > 0) {
             const batches = item.allBatches && item.allBatches.length > 0 ? item.allBatches : [item.batch || "-"];
-            baseRows = invoiceList.map((invNo, idx) => ({
-                refNumber: invNo !== "-" ? invNo : "-",
-                batch: batches[idx] || batches[0] || "-",
-            }));
+            baseRows = item.allPurInvNos
+                .filter((invNo) => invNo && invNo !== "-")
+                .map((invNo, idx) => ({
+                    refNumber: invNo,
+                    batch: batches[idx] || batches[0] || "-",
+                }));
+        } else if (item.purInvNo && item.purInvNo !== "-") {
+            baseRows = [{
+                refNumber: item.purInvNo,
+                batch: item.batch || "-",
+            }];
         }
 
-        return baseRows.map((inv: any, idx: number) => {
-            const rowTransId = resolveInvoiceTransId(inv);
-            const liveInv = rowTransId ? purchaseInvoiceMap[rowTransId] : null;
+        return baseRows
+            .map((inv: any, idx: number) => {
+                const rowTransId = resolveInvoiceTransId(inv);
+                const liveInv = rowTransId ? purchaseInvoiceMap[rowTransId] : null;
             const liveHeader = liveInv?.invoiceData && liveInv.invoiceData.length > 0 ? liveInv.invoiceData[0] : null;
             const liveLos = liveInv?.losData && liveInv.losData.length > 0 ? liveInv.losData : [];
             const liveFirstLos = liveLos.length > 0 ? liveLos[0] : null;
@@ -967,10 +1000,10 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                     : (inv.billQty ? (typeof inv.billQty === "number" ? formatKgQuantity(inv.billQty) : inv.billQty) : (rowTonnageKg ? formatKgQuantity(rowTonnageKg) : "-")),
                 rate: liveFirstLos?.Rate !== undefined && liveFirstLos.Rate !== null
                     ? (typeof liveFirstLos.Rate === "number" ? formatCurrency(liveFirstLos.Rate) : `₹ ${liveFirstLos.Rate}`)
-                    : (inv.rate !== undefined && inv.rate !== "As recorded" ? (typeof inv.rate === "number" ? formatCurrency(inv.rate) : inv.rate) : "As recorded"),
+                    : (inv.rate !== undefined && inv.rate !== "As recorded" ? (typeof inv.rate === "number" ? formatCurrency(inv.rate) : inv.rate) : "-"),
                 amount: liveTotalLosAmt > 0
                     ? formatCurrency(liveTotalLosAmt)
-                    : (inv.amount !== undefined && inv.amount !== "As recorded" ? formatCurrency(inv.amount) : (inv.paymentAmt ? formatCurrency(inv.paymentAmt) : (item.paymentAmt ? formatCurrency(item.paymentAmt) : "As recorded"))),
+                    : (inv.amount !== undefined && inv.amount !== "As recorded" ? formatCurrency(inv.amount) : (inv.paymentAmt ? formatCurrency(inv.paymentAmt) : (item.paymentAmt ? formatCurrency(item.paymentAmt) : "-"))),
                 godown: resolvedGodownName,
                 batch: inv.batch || inv.batchNo || item.batch || "-",
                 expenses: liveExpenses !== 0 ? formatCurrency(liveExpenses) : (inv.expenses !== undefined && inv.expenses !== "-" ? formatCurrency(inv.expenses) : "-"),
@@ -990,7 +1023,7 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                 liveAmounts,
                 liveHeader,
             };
-        });
+        }).filter((invRow: any) => Boolean(invRow.liveHeader || invRow.transId || (invRow.vouNo && invRow.vouNo !== "-") || (invRow.refNo && invRow.refNo !== "-")));
     })();
 
     // Payment records to display in Tab 3 (Payment - 9 columns matching photo)
@@ -1029,11 +1062,12 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
         if (item.paymentDetails && item.paymentDetails.length > 0) {
             baseRows = item.paymentDetails;
         } else {
-            const paymentList = item.allPaymentNos && item.allPaymentNos.length > 0
+            const validPayments = (item.allPaymentNos && item.allPaymentNos.length > 0
                 ? item.allPaymentNos
-                : [item.paymentNo || (item.paymentAmt ? "Payment As Recorded" : "-")];
-            baseRows = paymentList.map((pNo) => ({
-                voucher: pNo && pNo !== "-" ? pNo : "ON_Payment SM - Exp",
+                : [item.paymentNo]
+            ).filter((pNo) => pNo && pNo !== "-");
+            baseRows = validPayments.map((pNo) => ({
+                voucher: pNo,
             }));
         }
 
@@ -1042,13 +1076,13 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             Trans_Id: p.Trans_Id || p.transId || rowTransId,
             PIN_Id: p.PIN_Id || p.pinId,
             entryDate: formatDisplayDate(p.date || p.entryDate || p.paymentDate || p.orderDate || item.orderDate || loadingDate),
-            vouType: p.voucherType || p.vouType || p.billType || "ON_Payment SM - Exp",
-            vouNo: p.vouNo || p.voucher || p.paymentNo || item.paymentNo || "ON_Payment SM - Exp",
-            purPartyName: p.debitAccount || p.purPartyName || retailerName || (item as any).retailerName || "-",
+            vouType: p.voucherType || p.vouType || p.billType || "-",
+            vouNo: p.vouNo || p.voucher || p.paymentNo || item.paymentNo || "-",
+            purPartyName: p.debitAccount || p.purPartyName || (retailerName !== "-" ? retailerName : (item as any).retailerName) || "-",
             totalInvoiceAmount: p.creditAmt ? formatCurrency(p.creditAmt) : (item.paymentAmt ? formatCurrency(item.paymentAmt) : "-"),
             paidAmt: p.debitAmt ? formatCurrency(p.debitAmt) : (item.paymentAmt ? formatCurrency(item.paymentAmt) : "-"),
-            balanceInvAmt: p.balAmt !== undefined ? formatCurrency(p.balAmt) : "₹ 0.00",
-            staffInvolved: p.staffInvolved || p.staff || p.approvedBy || ownerName || "ADMIN",
+            balanceInvAmt: p.balAmt !== undefined ? formatCurrency(p.balAmt) : "-",
+            staffInvolved: p.staffInvolved || p.staff || p.approvedBy || ownerName || "-",
             debitAmt: p.debitAmt,
             creditAmt: p.creditAmt,
             narration: p.narration || p.narr || p.remarks || remarks || "-",
@@ -1891,7 +1925,7 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                                         </TableRow>
                                     </TableHead>
                                     <TableBody>
-                                        {displayPoItems.map((poIt: any, idx: number) => {
+                                        {displayPoItems.length > 0 ? displayPoItems.map((poIt: any, idx: number) => {
                                             const isSelected = Boolean(
                                                 item.inwardItem &&
                                                 poIt.itemName &&
@@ -1968,7 +2002,13 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                                                     </TableCell>
                                                 </TableRow>
                                             );
-                                        })}
+                                        }) : (
+                                            <TableRow>
+                                                <TableCell colSpan={8} align="center" sx={{ py: 2, color: "#64748b", fontWeight: 700 }}>
+                                                    -
+                                                </TableCell>
+                                            </TableRow>
+                                        )}
                                     </TableBody>
                                 </Table>
                             </TableContainer>
@@ -2150,8 +2190,8 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                                         ))
                                     ) : (
                                         <TableRow>
-                                            <TableCell colSpan={8} align="center" sx={{ py: 3, color: "#64748b" }}>
-                                                No inward records found.
+                                            <TableCell colSpan={8} align="center" sx={{ py: 2, color: "#64748b", fontWeight: 700 }}>
+                                                -
                                             </TableCell>
                                         </TableRow>
                                     )}
@@ -2327,8 +2367,8 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                                         ))
                                     ) : (
                                         <TableRow>
-                                            <TableCell colSpan={11} align="center" sx={{ py: 3, color: "#64748b" }}>
-                                                No invoice records found.
+                                            <TableCell colSpan={11} align="center" sx={{ py: 2, color: "#64748b", fontWeight: 700 }}>
+                                                -
                                             </TableCell>
                                         </TableRow>
                                     )}
@@ -2422,6 +2462,38 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                                     </TableRow>
                                 </TableHead>
                                 <TableBody>
+                                    {/* TOTAL ROW BELOW TABLE HEADER */}
+                                    <TableRow sx={{ bgcolor: "#f8fafc", borderBottom: "2px solid #cbd5e1" }}>
+                                        <TableCell align="center" sx={{ fontWeight: 800, color: "#0f172a" }} />
+                                        <TableCell align="left" sx={{ fontWeight: 800, color: "#1e3a8a" }}>
+                                            TOTAL
+                                        </TableCell>
+                                        <TableCell align="left" />
+                                        <TableCell align="left" />
+                                        <TableCell align="right" sx={{ fontWeight: 800, color: "#0f172a" }}>
+                                            {(() => {
+                                                const totalInv = displayPayments.reduce(
+                                                    (acc, p) => acc + parseCurrencyNum(p.totalInvoiceAmount),
+                                                    0
+                                                );
+                                                return displayPayments.length > 0 && totalInv > 0
+                                                    ? formatCurrency(totalInv)
+                                                    : "-";
+                                            })()}
+                                        </TableCell>
+                                        <TableCell align="right" sx={{ fontWeight: 900, color: "#15803d" }}>
+                                            {(() => {
+                                                const totalPaid = displayPayments.reduce(
+                                                    (acc, p) => acc + parseCurrencyNum(p.paidAmt),
+                                                    0
+                                                );
+                                                return displayPayments.length > 0 && totalPaid > 0
+                                                    ? formatCurrency(totalPaid)
+                                                    : "-";
+                                            })()}
+                                        </TableCell>
+                                        <TableCell align="right" />
+                                    </TableRow>
                                     {displayPayments.length > 0 ? (
                                         displayPayments.map((p, pIdx) => (
                                             <React.Fragment key={pIdx}>
@@ -2503,8 +2575,8 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                                         ))
                                     ) : (
                                         <TableRow>
-                                            <TableCell colSpan={7} align="center" sx={{ py: 2, color: "#64748b" }}>
-                                                No payment records found.
+                                            <TableCell colSpan={7} align="center" sx={{ py: 2, color: "#64748b", fontWeight: 700 }}>
+                                                -
                                             </TableCell>
                                         </TableRow>
                                     )}

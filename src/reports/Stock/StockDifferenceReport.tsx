@@ -20,6 +20,8 @@ import {
     Button,
     Menu,
     Switch,
+    Checkbox,
+    FormControlLabel,
     Tooltip,
 } from "@mui/material";
 import dayjs from "dayjs";
@@ -232,6 +234,7 @@ const StockDifferenceReport: React.FC = () => {
     // Template states
     const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("STOCK DIFFERENCE REPORT");
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
 
@@ -354,6 +357,14 @@ const StockDifferenceReport: React.FC = () => {
                 const info = res.data.data.reportInfo || res.data.data;
                 if (info?.Report_Name) {
                     setReportName(info.Report_Name);
+                }
+                if (info) {
+                    setIsMobileTemplate(
+                        info.Mobile === 1 ||
+                        info.Mobile === true ||
+                        info.mobile === 1 ||
+                        info.mobile === true
+                    );
                 }
 
                 const templateCols: any[] = res.data.data.columns || [];
@@ -529,6 +540,7 @@ const StockDifferenceReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: payloadColumns,
                     presetConfig: templateDbConfig,
                 });
@@ -536,6 +548,7 @@ const StockDifferenceReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: payloadColumns,
                     presetConfig: templateDbConfig,
                 });
@@ -554,6 +567,7 @@ const StockDifferenceReport: React.FC = () => {
                     abstractColumns: payloadColumns,
                     expandedColumns: payloadColumns,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                     presetConfig: templateDbConfig,
                 });
 
@@ -910,10 +924,17 @@ const StockDifferenceReport: React.FC = () => {
                 onExportPDF={handleExportPDF}
                 onReportChange={(template) => {
                     if (!template || !template.Report_Id) {
+                        setIsMobileTemplate(false);
                         handleClearTemplate();
                     } else {
                         setSelectedTemplateId(template.Report_Id);
                         setReportName(template.Report_Name || "");
+                        setIsMobileTemplate(
+                            template.Mobile === 1 ||
+                            template.Mobile === true ||
+                            template.mobile === 1 ||
+                            template.mobile === true
+                        );
                         loadTemplate(template.Report_Id);
                     }
                 }}
@@ -921,6 +942,7 @@ const StockDifferenceReport: React.FC = () => {
                     setParentReportName(parentName || "STOCK DIFFERENCE REPORT");
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
                     setSaveDialogOpen(true);
                 }}
@@ -1433,17 +1455,29 @@ const StockDifferenceReport: React.FC = () => {
                     {selectedTemplateId ? "Update Template" : "Save as Template"}
                 </DialogTitle>
                 <DialogContent>
-                    <TextField
-                        autoFocus
-                        margin="dense"
-                        label="Template Name"
-                        fullWidth
-                        size="small"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                        placeholder="e.g. Retail Godown Difference"
-                        sx={{ mt: 1 }}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            margin="dense"
+                            label="Template Name"
+                            fullWidth
+                            size="small"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                            placeholder="e.g. Retail Godown Difference"
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                     <Box mt={1.5} p={1} bgcolor="#f8fafc" borderRadius={1} border="1px solid #e2e8f0">
                         <Typography variant="caption" color="textSecondary" display="block">
                             Filtered Godown:

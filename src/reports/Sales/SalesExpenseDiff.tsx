@@ -19,6 +19,8 @@ import {
     IconButton,
     Typography,
     Switch,
+    Checkbox,
+    FormControlLabel,
     Dialog,
     DialogActions,
     DialogTitle,
@@ -335,6 +337,7 @@ const SalesExpenseDiff: React.FC = () => {
     const [isEditTemplate, setIsEditTemplate] = useState(false);
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("SALES EXPENSE DIFF");
     const [templateLoading, setTemplateLoading] = useState(false);
     const [dataLoading, setDataLoading] = useState(false);
@@ -889,6 +892,14 @@ const SalesExpenseDiff: React.FC = () => {
             if (!tName && info?.Report_Name) {
                 setReportName(info.Report_Name);
             }
+            if (info) {
+                setIsMobileTemplate(
+                    info.Mobile === 1 ||
+                    info.Mobile === true ||
+                    info.mobile === 1 ||
+                    info.mobile === true
+                );
+            }
 
             const cols = res?.data?.data?.columns || [];
             setTemplateConfig(cols);
@@ -974,6 +985,7 @@ const SalesExpenseDiff: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: cleanCols,
                     presetConfig,
                 });
@@ -984,6 +996,7 @@ const SalesExpenseDiff: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: cleanCols,
                     presetConfig,
                 });
@@ -998,6 +1011,7 @@ const SalesExpenseDiff: React.FC = () => {
                     abstractSP: "externalAPI/onlineSalesCoolie",
                     expandedSP: "externalAPI/onlineSalesCoolie",
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                     abstractColumns: cleanCols,
                     expandedColumns: cleanCols,
                     presetConfig,
@@ -1041,15 +1055,25 @@ const SalesExpenseDiff: React.FC = () => {
                         setSelectedTemplateId(null);
                         setIsEditTemplate(false);
                         setReportName("");
+                        setIsMobileTemplate(false);
                         setTemplateConfig(null);
                         setColumns(SALES_EXPENSE_DIFF_INITIAL_COLUMNS);
                         return;
                     }
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
                     loadTemplate(template.Report_Id, template.Report_Name);
                 }}
                 onQuickSave={(parentName) => {
                     setParentReportName(parentName || "SALES EXPENSE DIFF");
-                    if (!isEditTemplate) setReportName("");
+                    if (!isEditTemplate) {
+                        setReportName("");
+                        setIsMobileTemplate(false);
+                    }
                     setSaveDialogOpen(true);
                 }}
                 settingsSlot={
@@ -1710,13 +1734,26 @@ const SalesExpenseDiff: React.FC = () => {
                     {isEditTemplate ? "Edit Template" : "Create Template"}
                 </DialogTitle>
                 <DialogContent>
-                    <TextField
-                        fullWidth
-                        size="small"
-                        label="Report Name"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setSaveDialogOpen(false)}>Cancel</Button>

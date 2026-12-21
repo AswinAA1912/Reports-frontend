@@ -24,7 +24,13 @@ import {
     Switch,
     Tooltip,
     Collapse,
+    TextField,
+    Checkbox,
+    FormControlLabel,
 } from "@mui/material";
+import { toast } from "react-toastify";
+import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import CloseIcon from "@mui/icons-material/Close";
 import BadgeOutlinedIcon from "@mui/icons-material/BadgeOutlined";
 import ReceiptLongOutlinedIcon from "@mui/icons-material/ReceiptLongOutlined";
@@ -354,6 +360,15 @@ const TripwiseReport: React.FC = () => {
     );
     const [settingsAnchor, setSettingsAnchor] = useState<null | HTMLElement>(null);
 
+    // Template States
+    const [saveDialogOpen, setSaveDialogOpen] = useState<boolean>(false);
+    const [reportName, setReportName] = useState<string>("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState<boolean>(false);
+    const [parentReportName, setParentReportName] = useState<string>("TRIPWISE REPORT");
+    const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
+    const [isEditTemplate, setIsEditTemplate] = useState<boolean>(false);
+    const [templateConfig, setTemplateConfig] = useState<any[] | null>(null);
+
     // Pagination States for Expanded View
     const [page, setPage] = useState<number>(1);
     const [rowsPerPage, setRowsPerPage] = useState<number>(100);
@@ -442,10 +457,186 @@ const TripwiseReport: React.FC = () => {
         [datasets, selectedGodown]
     );
 
+    const applyTemplateCols = useCallback(
+        (cols: TripwiseExpandedColumn[], tmplCols: any[] | null): TripwiseExpandedColumn[] => {
+            if (!tmplCols || tmplCols.length === 0) return cols;
+            const tmplMap = new Map<string, any>();
+            tmplCols.forEach((tc: any) => {
+                const k = tc.key || tc.Field_Name;
+                if (k) tmplMap.set(k, tc);
+            });
+            return cols.map((col, idx) => {
+                const tc = tmplMap.get(col.key);
+                if (!tc) {
+                    return { ...col, enabled: false, order: idx + tmplCols.length };
+                }
+                return {
+                    ...col,
+                    enabled: tc.enabled === true || Number(tc.enabled) === 1,
+                    order: tc.order !== undefined ? Number(tc.order) : idx,
+                };
+            });
+        },
+        []
+    );
+
     useEffect(() => {
         const generated = generateTripwiseExpandedColumns(expandedRows, staffCategories);
-        setExpandedColumns((prev) => mergeTripwiseExpandedColumns(generated, prev));
-    }, [expandedRows, staffCategories]);
+        setExpandedColumns((prev) => {
+            const merged = mergeTripwiseExpandedColumns(generated, prev);
+            return templateConfig ? applyTemplateCols(merged, templateConfig) : merged;
+        });
+    }, [expandedRows, staffCategories, templateConfig, applyTemplateCols]);
+
+    const loadTemplate = async (reportId: number, fallbackName = "") => {
+        try {
+            setLoading(true);
+            setSelectedTemplateId(reportId);
+            setIsEditTemplate(true);
+
+            const res = await SettingsService.getReportEditData({
+                reportId,
+                typeId: 2,
+            });
+            const dataObj = res.data?.data || {};
+            let templateCols: any[] = dataObj.columns || [];
+
+            if (!templateCols.length) {
+                const absRes = await SettingsService.getReportEditData({
+                    reportId,
+                    typeId: 1,
+                });
+                templateCols = absRes.data?.data?.columns || [];
+            }
+
+            const info = dataObj.reportInfo || {};
+            if (info?.Report_Name || fallbackName) {
+                setReportName(info?.Report_Name || fallbackName);
+            }
+            if (info?.Parent_Report) {
+                setParentReportName(info.Parent_Report);
+            }
+            setIsMobileTemplate(
+                info?.Mobile === 1 ||
+                info?.Mobile === true ||
+                info?.mobile === 1 ||
+                info?.mobile === true
+            );
+
+            setTemplateConfig(templateCols);
+            const generated = generateTripwiseExpandedColumns(expandedRows, staffCategories);
+            setExpandedColumns(applyTemplateCols(generated, templateCols));
+
+            const rawPreset = info?.Preset_Config;
+            if (rawPreset) {
+                try {
+                    const parsed = typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset;
+                    if (parsed?.selectedGodown) {
+                        setSelectedGodown(parsed.selectedGodown);
+                        setTempGodown(parsed.selectedGodown);
+                    }
+                    if (parsed?.columnFilters && typeof parsed.columnFilters === "object") {
+                        setColumnFilters(parsed.columnFilters);
+                    }
+                    if (parsed?.rangeFilter && typeof parsed.rangeFilter === "object") {
+                        setNumRangeFilter(parsed.rangeFilter);
+                    }
+                } catch {
+                    // ignore invalid preset JSON
+                }
+            }
+        } catch (err) {
+            console.error("Failed to load template:", err);
+            toast.error("Failed to load template");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleClearTemplate = () => {
+        setIsEditTemplate(false);
+        setSelectedTemplateId(null);
+        setReportName("");
+        setIsMobileTemplate(false);
+        setTemplateConfig(null);
+        setSelectedGodown("All Godown");
+        setTempGodown("All Godown");
+        setColumnFilters({});
+        setNumRangeFilter({});
+        const generated = generateTripwiseExpandedColumns(expandedRows, staffCategories);
+        setExpandedColumns(generated);
+    };
+
+    const handleQuickSave = async () => {
+        try {
+            if (!reportName.trim()) {
+                toast.error("Enter Report Name");
+                return;
+            }
+
+            const userData = JSON.parse(localStorage.getItem("user") || "{}");
+            const createdBy = Number(userData?.id || 0);
+
+            const payloadColumns = expandedColumns.map((c) => ({
+                key: c.key,
+                label: c.label,
+                enabled: c.enabled,
+                order: c.order,
+                groupBy: 0,
+                dataType: c.numeric ? "decimal" : "nvarchar",
+            }));
+
+            const presetConfig = {
+                selectedGodown,
+                columnFilters,
+                rangeFilter: numRangeFilter,
+            };
+
+            if (selectedTemplateId) {
+                await SettingsService.updateReport({
+                    reportId: selectedTemplateId,
+                    typeId: 1,
+                    reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
+                    columns: payloadColumns,
+                    presetConfig,
+                });
+                await SettingsService.updateReport({
+                    reportId: selectedTemplateId,
+                    typeId: 2,
+                    reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
+                    columns: payloadColumns,
+                    presetConfig,
+                });
+                toast.success("Template Updated Successfully ✅");
+            } else {
+                await SettingsService.saveReportSettings({
+                    reportName: reportName.trim(),
+                    parentReport: resolveCanonicalParentName(
+                        window.location.pathname,
+                        parentReportName
+                    ),
+                    abstractSP: "externalAPI/tripDetailedReport",
+                    expandedSP: "externalAPI/tripDetailedReport",
+                    abstractColumns: payloadColumns,
+                    expandedColumns: payloadColumns,
+                    createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
+                    presetConfig,
+                });
+                toast.success("Template Saved Successfully ✅");
+            }
+
+            setSaveDialogOpen(false);
+            setTimeout(() => {
+                window.location.reload();
+            }, 400);
+        } catch (err) {
+            console.error("Failed to save template:", err);
+            toast.error("Failed to save template ❌");
+        }
+    };
 
     const godownDropdownOptions = useMemo(() => {
         const merged = new Set<string>();
@@ -709,6 +900,30 @@ const TripwiseReport: React.FC = () => {
                 parentReportName="TRIPWISE REPORT"
                 onExportPDF={handleExportPDF}
                 onExportExcel={handleExportExcel}
+                onReportChange={(template) => {
+                    if (!template || !template.Report_Id) {
+                        handleClearTemplate();
+                        return;
+                    }
+                    setIsEditTemplate(true);
+                    setSelectedTemplateId(template.Report_Id);
+                    setReportName(template.Report_Name || "");
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
+                    loadTemplate(template.Report_Id, template.Report_Name || "");
+                }}
+                onQuickSave={(parentName) => {
+                    setParentReportName(parentName || "TRIPWISE REPORT");
+                    if (!selectedTemplateId) {
+                        setReportName("");
+                        setIsMobileTemplate(false);
+                    }
+                    setSaveDialogOpen(true);
+                }}
                 settingsSlot={
                     toggleMode === "Expanded" ? (
                         <Tooltip title="Column Settings">
@@ -1966,6 +2181,54 @@ const TripwiseReport: React.FC = () => {
                         </Box>
                     ))}
             </Menu>
+
+            {/* Save / Edit Template Dialog */}
+            <Dialog
+                open={saveDialogOpen}
+                onClose={() => setSaveDialogOpen(false)}
+                maxWidth="xs"
+                fullWidth
+            >
+                <DialogTitle sx={{ fontWeight: 700, color: "#1E3A8A", fontSize: "1rem" }}>
+                    {isEditTemplate ? "Edit Template" : "Create Template"}
+                </DialogTitle>
+                <DialogContent>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
+                </DialogContent>
+                <DialogActions sx={{ px: 3, pb: 2 }}>
+                    <Button onClick={() => setSaveDialogOpen(false)} color="inherit" size="small">
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="contained"
+                        size="small"
+                        onClick={handleQuickSave}
+                        sx={{ bgcolor: "#1E3A8A", "&:hover": { bgcolor: "#172554" } }}
+                    >
+                        Save
+                    </Button>
+                </DialogActions>
+            </Dialog>
         </Box>
     );
 };

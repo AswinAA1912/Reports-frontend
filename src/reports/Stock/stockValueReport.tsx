@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
     Box,
     Button,
+    Checkbox,
     CircularProgress,
     Dialog,
     DialogActions,
     DialogContent,
     DialogTitle,
+    FormControlLabel,
     IconButton,
     Paper,
     Table,
@@ -497,6 +499,7 @@ const StockValueReport: React.FC = () => {
     /* ===== TEMPLATE STATES ===== */
     const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("STOCK VALUE REPORT");
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
     const [savingTemplate, setSavingTemplate] = useState(false);
@@ -953,6 +956,14 @@ const StockValueReport: React.FC = () => {
             const dataObj = res.data?.data || {};
             const info = dataObj.reportInfo || dataObj;
             const resolvedName = info?.Report_Name || fallbackName || "";
+            if (info) {
+                setIsMobileTemplate(
+                    info.Mobile === 1 ||
+                    info.Mobile === true ||
+                    info.mobile === 1 ||
+                    info.mobile === true
+                );
+            }
 
             let rawPreset =
                 dataObj.reportInfo?.Preset_Config ??
@@ -1043,6 +1054,7 @@ const StockValueReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: STOCK_VALUE_TEMPLATE_COLUMNS,
                     presetConfig,
                 });
@@ -1050,6 +1062,7 @@ const StockValueReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: STOCK_VALUE_TEMPLATE_COLUMNS,
                     presetConfig,
                 });
@@ -1066,6 +1079,7 @@ const StockValueReport: React.FC = () => {
                     abstractColumns: STOCK_VALUE_TEMPLATE_COLUMNS,
                     expandedColumns: STOCK_VALUE_TEMPLATE_COLUMNS,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                     presetConfig,
                 });
                 toast.success("Template Saved Successfully");
@@ -1403,17 +1417,25 @@ const StockValueReport: React.FC = () => {
                 parentReportName="STOCK VALUE REPORT"
                 onReportChange={(template) => {
                     if (!template || !template.Report_Id) {
+                        setIsMobileTemplate(false);
                         if (selectedTemplateId !== null) {
                             handleClearTemplate();
                         }
                         return;
                     }
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
                     loadTemplate(Number(template.Report_Id), template.Report_Name || "");
                 }}
                 onQuickSave={(parentName) => {
                     setParentReportName(parentName || "STOCK VALUE REPORT");
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
                     setSaveDialogOpen(true);
                 }}
@@ -1967,17 +1989,29 @@ const StockValueReport: React.FC = () => {
                     {selectedTemplateId ? "Update Template" : "Save as Template"}
                 </DialogTitle>
                 <DialogContent>
-                    <TextField
-                        autoFocus
-                        margin="dense"
-                        label="Template Name"
-                        fullWidth
-                        size="small"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                        placeholder="e.g. Stock Value Expanded Summary"
-                        sx={{ mt: 1 }}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            margin="dense"
+                            label="Template Name"
+                            fullWidth
+                            size="small"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                            placeholder="e.g. Stock Value Expanded Summary"
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                     <Box
                         mt={1.5}
                         p={1.25}

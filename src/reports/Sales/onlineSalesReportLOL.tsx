@@ -19,6 +19,8 @@ import {
     TextField,
     MenuItem,
     Tooltip,
+    Checkbox,
+    FormControlLabel,
     Dialog,
     DialogActions,
     DialogTitle,
@@ -470,6 +472,7 @@ const OnlineSalesReportLOL: React.FC = () => {
     const [templateLoading, setTemplateLoading] = useState(false);
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("");
     const grouping =
         toggleMode === "Expanded" ? expandedGrouping : abstractGrouping;
@@ -1552,6 +1555,15 @@ const OnlineSalesReportLOL: React.FC = () => {
 
             const abstractCols = absRes.data.data.columns || [];
             const expandedCols = expRes.data.data.columns || [];
+            const reportInfo = absRes.data.data.reportInfo || expRes.data.data.reportInfo;
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
 
             setTemplateConfig({
                 abstract: abstractCols,
@@ -1785,6 +1797,7 @@ const OnlineSalesReportLOL: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: abstractPayload,
                     presetConfig: templateDbConfig
                 });
@@ -1793,6 +1806,7 @@ const OnlineSalesReportLOL: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: expandedPayload,
                     presetConfig: templateDbConfig
                 });
@@ -1818,6 +1832,7 @@ const OnlineSalesReportLOL: React.FC = () => {
                     abstractColumns: abstractPayload,
                     expandedColumns: expandedPayload,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                     presetConfig: templateDbConfig
                 });
 
@@ -1876,6 +1891,7 @@ const OnlineSalesReportLOL: React.FC = () => {
                         setIsEditTemplate(false);
                         setSelectedTemplateId(null);
                         setReportName("");
+                        setIsMobileTemplate(false);
                         setParentReportName("");
                         const hadTemplate = templateConfig !== null;
                         setTemplateConfig(null);
@@ -1924,6 +1940,12 @@ const OnlineSalesReportLOL: React.FC = () => {
                     setIsEditTemplate(true);
                     setSelectedTemplateId(template.Report_Id);
                     setReportName(template.Report_Name);
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
 
                     loadTemplate(template.Report_Id);
                 }}
@@ -1934,6 +1956,7 @@ const OnlineSalesReportLOL: React.FC = () => {
                     /* New Template only */
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
 
                     setSaveDialogOpen(true);
@@ -2552,13 +2575,26 @@ const OnlineSalesReportLOL: React.FC = () => {
                 </DialogTitle>
 
                 <DialogContent>
-                    <TextField
-                        fullWidth
-                        size="small"
-                        label="Report Name"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
 
                 <DialogActions>

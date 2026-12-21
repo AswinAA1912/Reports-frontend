@@ -20,6 +20,8 @@ import {
     TextField,
     MenuItem,
     Tooltip,
+    Checkbox,
+    FormControlLabel,
     Dialog,
     DialogActions,
     DialogTitle,
@@ -431,6 +433,9 @@ const StaffBasedReport: React.FC = () => {
 
     const [reportName, setReportName] =
         useState("");
+
+    const [isMobileTemplate, setIsMobileTemplate] =
+        useState(false);
 
     const [
         parentReportName,
@@ -1966,6 +1971,14 @@ const StaffBasedReport: React.FC = () => {
             setReportName(autoReportName);
 
             setParentReportName(autoParentReport);
+            setIsMobileTemplate(
+                reportInfo?.Mobile === 1 ||
+                reportInfo?.Mobile === true ||
+                reportInfo?.mobile === 1 ||
+                reportInfo?.mobile === true ||
+                data?.Mobile === 1 ||
+                data?.Mobile === true
+            );
 
             setToggleMode("Expanded");
 
@@ -2064,6 +2077,7 @@ const StaffBasedReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: abstractPayload,
                 });
 
@@ -2071,6 +2085,7 @@ const StaffBasedReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: expandedPayload,
                 });
 
@@ -2091,6 +2106,7 @@ const StaffBasedReport: React.FC = () => {
                     abstractColumns: abstractPayload,
                     expandedColumns: expandedPayload,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                 });
 
                 toast.success(
@@ -2151,6 +2167,7 @@ const StaffBasedReport: React.FC = () => {
                         setSelectedTemplateId(null);
                         setTemplateConfig(null);
                         setReportName("");
+                        setIsMobileTemplate(false);
                         setParentReportName("");
                         setIsEditTemplate(false);
                         setExpandedColumns([]);
@@ -2164,6 +2181,12 @@ const StaffBasedReport: React.FC = () => {
                         return;
                     }
 
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
                     loadTemplate(template.Report_Id);
                 }}
                 onQuickSave={(parentName) => {
@@ -2175,6 +2198,10 @@ const StaffBasedReport: React.FC = () => {
                     }
 
                     setParentReportName(parentName);
+                    if (!selectedTemplateId) {
+                        setReportName("");
+                        setIsMobileTemplate(false);
+                    }
                     setSaveDialogOpen(true);
                 }}
                 settingsSlot={
@@ -2836,17 +2863,30 @@ const StaffBasedReport: React.FC = () => {
                 </DialogTitle>
 
                 <DialogContent>
-                    <TextField
-                        fullWidth
-                        size="small"
-                        label="Report Name"
-                        value={reportName || ""}
-                        onChange={(e) =>
-                            setReportName(
-                                e.target.value
-                            )
-                        }
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName || ""}
+                            onChange={(e) =>
+                                setReportName(
+                                    e.target.value
+                                )
+                            }
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
 
                 <DialogActions>

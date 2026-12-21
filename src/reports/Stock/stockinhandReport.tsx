@@ -27,11 +27,16 @@ import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import CloseIcon from "@mui/icons-material/Close";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
+import FunctionsIcon from "@mui/icons-material/Functions";
 import dayjs from "dayjs";
 import AppLayout, { useToggleMode } from "../../Layout/appLayout";
 import PageHeader from "../../Layout/PageHeader";
 import CommonPagination from "../../Components/CommonPagination";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import { exportToPDF } from "../../utils/exportToPDF";
 import { exportToExcel } from "../../utils/exportToExcel";
 import { mapForExport } from "../../utils/exportMapper";
@@ -111,6 +116,11 @@ const StockInHandReport: React.FC = () => {
     const [loading, setLoading] = useState(false);
 
     const [qtyMode, setQtyMode] = useState<"qty" | "actQty">("qty");
+
+    /* ===== DERIVED FORMULA COLUMNS ===== */
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
 
     /* ===== FETCH BATCH TRANSACTIONS ===== */
     const loadBatchTransactions = useCallback(
@@ -564,6 +574,38 @@ const StockInHandReport: React.FC = () => {
         qtyKeys
     ]);
 
+    const availableFormulaColumns = useMemo(
+        () => [
+            { key: qtyKeys.opening as string, label: "OB", isNumeric: true },
+            { key: qtyKeys.in as string, label: "IN", isNumeric: true },
+            { key: qtyKeys.out as string, label: "OUT", isNumeric: true },
+            { key: qtyKeys.closing as string, label: "CLS", isNumeric: true },
+        ],
+        [qtyKeys]
+    );
+
+    const dataWithDerived = useMemo(() => {
+        if (derivedColumns.length === 0) return data;
+        return data.map((row) => {
+            const nextRow: any = { ...row };
+            const cache: Record<string, number> = {};
+            derivedColumns.forEach((def) => {
+                nextRow[def.id] = evaluateDerivedFormula(nextRow, def, derivedColumns, cache);
+            });
+            return nextRow as stockWiseReport;
+        });
+    }, [data, derivedColumns]);
+
+    const allNumericFilterKeys = useMemo(
+        () => [
+            "OB_Bal_Qty", "Pur_Qty", "Sal_Qty", "Bal_Qty",
+            "OB_Act_Qty", "Pur_Act_Qty", "Sal_Act_Qty", "Bal_Act_Qty",
+            "IN_Qty", "OUT_Qty", "IN_Act_Qty", "OUT_Act_Qty", "Act_Bal_Qty",
+            ...derivedColumns.map((d) => d.id),
+        ],
+        [derivedColumns]
+    );
+
     const {
         sortConfig: numSortConfig,
         rangeFilter: numRangeFilter,
@@ -576,7 +618,7 @@ const StockInHandReport: React.FC = () => {
         filteredAndSortedData: numFilteredAndSortedRows,
         getMinMax,
         clearRangeFilter,
-    } = useNumericalFilter(data, ["OB_Bal_Qty", "Pur_Qty", "Sal_Qty", "Bal_Qty", "OB_Act_Qty", "Pur_Act_Qty", "Sal_Act_Qty", "Bal_Act_Qty", "IN_Qty", "OUT_Qty", "IN_Act_Qty", "OUT_Act_Qty", "Act_Bal_Qty"]);
+    } = useNumericalFilter(dataWithDerived, allNumericFilterKeys);
 
     const handleTransactionClick = (
         row: stockWiseReport,
@@ -1123,6 +1165,12 @@ const StockInHandReport: React.FC = () => {
                 result.push(...flattenGroupsForExport(g.children, keys, isExpandedMode));
             } else {
                 g.rows.forEach((r: stockWiseReport) => {
+                    const derivedExport: Record<string, any> = {};
+                    derivedColumns.forEach((def) => {
+                        derivedExport[def.id] = Number((r as any)[def.id] ?? 0).toLocaleString("en-IN", {
+                            maximumFractionDigits: 2,
+                        });
+                    });
                     result.push({
                         ...keys,
                         Item: r.stock_item_name,
@@ -1130,6 +1178,7 @@ const StockInHandReport: React.FC = () => {
                         In: r[qtyKeys.in],
                         Out: r[qtyKeys.out],
                         Closing: r[qtyKeys.closing],
+                        ...derivedExport,
                     });
                 });
             }
@@ -1150,6 +1199,7 @@ const StockInHandReport: React.FC = () => {
             { header: "In", key: "In" },
             { header: "Out", key: "Out" },
             { header: "Closing", key: "Closing" },
+            ...derivedColumns.map((def) => ({ header: def.name, key: def.id })),
         ];
 
         if (isExpanded) {
@@ -1283,6 +1333,12 @@ const StockInHandReport: React.FC = () => {
                         <TableCell align="right" sx={{ py: 0.6 }}>
                             {formatQtyWithBag(r[qtyKeys.closing] ?? 0, r)}
                         </TableCell>
+
+                        {derivedColumns.map((def) => (
+                            <TableCell key={def.id} align="right" sx={{ py: 0.6, fontWeight: 600, color: "#0F172A" }}>
+                                {Number((r as any)[def.id] ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                            </TableCell>
+                        ))}
                     </TableRow>
 
                     {/* BATCH ROWS (INLINE ALIGNED WITH MAIN TABLE) */}
@@ -1293,7 +1349,7 @@ const StockInHandReport: React.FC = () => {
                                 sx={{ background: "#F8FAFC", borderBottom: "1px solid #F1F5F9" }}
                             >
                                 <TableCell width={44} sx={{ py: 0.6 }} />
-                                <TableCell colSpan={5} sx={{ py: 0.6 }}>
+                                <TableCell colSpan={5 + derivedColumns.length} sx={{ py: 0.6 }}>
                                     <Box sx={{ display: "flex", alignItems: "center", pl: batchPl, gap: 0.6 }}>
                                         <Box sx={{ width: 21, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
                                             <CircularProgress size={16} sx={{ color: "#1E3A8A" }} />
@@ -1310,7 +1366,7 @@ const StockInHandReport: React.FC = () => {
                                 sx={{ background: "#F8FAFC", borderBottom: "1px solid #F1F5F9" }}
                             >
                                 <TableCell width={44} sx={{ py: 0.6 }} />
-                                <TableCell colSpan={5} sx={{ py: 0.6 }}>
+                                <TableCell colSpan={5 + derivedColumns.length} sx={{ py: 0.6 }}>
                                     <Box sx={{ display: "flex", alignItems: "center", pl: batchPl, gap: 0.6 }}>
                                         <Box sx={{ width: 21, flexShrink: 0 }} />
                                         <Typography variant="body2" sx={{ color: "#64748B", fontSize: "0.75rem", fontStyle: "italic" }}>
@@ -1431,6 +1487,12 @@ const StockInHandReport: React.FC = () => {
                                     >
                                         {formatBatchQtyWithBag(getBatchQty(batch, "CLS"), r)}
                                     </TableCell>
+
+                                    {derivedColumns.map((def) => (
+                                        <TableCell key={def.id} align="right" sx={{ py: 0.5, fontSize: "0.75rem", color: "#94A3B8" }}>
+                                            -
+                                        </TableCell>
+                                    ))}
                                 </TableRow>
                             ))
                         )
@@ -1525,6 +1587,12 @@ const StockInHandReport: React.FC = () => {
                         <TableCell align="right" sx={{ fontWeight: 600, py: 0.8 }}>
                             {formatTotalQtyWithBag(grpClosing, g.rows, qtyKeys.closing)}
                         </TableCell>
+
+                        {derivedColumns.map((def) => (
+                            <TableCell key={def.id} align="right" sx={{ fontWeight: 600, py: 0.8, color: "#0F172A" }}>
+                                {sum(g.rows, def.id as any).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                            </TableCell>
+                        ))}
                     </TableRow>
 
                     {open && (
@@ -1549,7 +1617,14 @@ const StockInHandReport: React.FC = () => {
 
             <ReportFilterDrawer
                 open={drawerOpen}
-                onToggle={() => setDrawerOpen(prev => !prev)}
+                onToggle={() =>
+                    setDrawerOpen((prev) => {
+                        if (!prev) {
+                            setTempDerivedColumns(derivedColumns);
+                        }
+                        return !prev;
+                    })
+                }
                 onClose={() => setDrawerOpen(false)}
                 fromDate={fromDate}
                 toDate={toDate}
@@ -1575,9 +1650,50 @@ const StockInHandReport: React.FC = () => {
                 qtyModeValue={qtyMode}
                 onQtyModeChange={setQtyMode}
                 onApply={async () => {
+                    setDerivedColumns(tempDerivedColumns);
                     await loadData();
                     setDrawerOpen(false);
                 }}
+            >
+                <Button
+                    fullWidth
+                    size="small"
+                    variant="outlined"
+                    startIcon={<FunctionsIcon />}
+                    onClick={() => {
+                        setTempDerivedColumns(derivedColumns);
+                        setDrawerOpen(false);
+                        setFormulaDialogOpen(true);
+                    }}
+                    sx={{
+                        mt: 1,
+                        mb: 2,
+                        textTransform: "none",
+                        fontWeight: 700,
+                        fontSize: "0.78rem",
+                        color: "#1E3A8A",
+                        borderColor: "#1E3A8A",
+                        bgcolor: "#f8fafc",
+                        py: 0.9,
+                        "&:hover": { bgcolor: "#eff6ff", borderColor: "#1E3A8A" },
+                    }}
+                >
+                    Custom Formula Column
+                    {derivedColumns.length > 0 ? ` (${derivedColumns.length})` : ""}
+                </Button>
+            </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={availableFormulaColumns}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={numFilteredAndSortedRows[0] || dataWithDerived[0] || null}
             />
 
             <AppLayout fullWidth>
@@ -1764,6 +1880,21 @@ const StockInHandReport: React.FC = () => {
                                                 onOpenFilter={(e) => openNumFilter(e, qtyKeys.closing as string)}
                                             />
                                         </TableCell>
+                                        {derivedColumns.map((def) => (
+                                            <TableCell
+                                                key={def.id}
+                                                sx={{ color: "#fff", fontWeight: 700, width: 140, bgcolor: "#1E3A8A" }}
+                                                align="right"
+                                            >
+                                                <SortableHeaderLabel
+                                                    label={def.name}
+                                                    columnKey={def.id}
+                                                    sortConfig={numSortConfig}
+                                                    onSort={handleNumSort}
+                                                    onOpenFilter={(e) => openNumFilter(e, def.id)}
+                                                />
+                                            </TableCell>
+                                        ))}
                                     </TableRow>
                                 </TableHead>
 
@@ -1786,11 +1917,16 @@ const StockInHandReport: React.FC = () => {
                                         <TableCell align="right" sx={{ fontWeight: 700, color: "#0F172A" }}>
                                             {formatTotalQtyWithBag(totalClosing, numFilteredAndSortedRows, qtyKeys.closing)}
                                         </TableCell>
+                                        {derivedColumns.map((def) => (
+                                            <TableCell key={def.id} align="right" sx={{ fontWeight: 700, color: "#0F172A" }}>
+                                                {sum(numFilteredAndSortedRows, def.id as any).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                                            </TableCell>
+                                        ))}
                                     </TableRow>
 
                                     {numFilteredAndSortedRows.length === 0 ? (
                                         <TableRow>
-                                            <TableCell colSpan={6} align="center" sx={{ py: 4, color: "#64748B" }}>
+                                            <TableCell colSpan={6 + derivedColumns.length} align="center" sx={{ py: 4, color: "#64748B" }}>
                                                 No records found
                                             </TableCell>
                                         </TableRow>

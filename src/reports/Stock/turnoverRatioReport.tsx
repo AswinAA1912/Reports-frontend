@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
     Box,
     Button,
+    Checkbox,
     Chip,
     CircularProgress,
     Dialog,
     DialogActions,
     DialogContent,
     DialogTitle,
+    FormControlLabel,
     IconButton,
     Menu,
     MenuItem,
@@ -277,6 +279,7 @@ const TurnoverRatioReport: React.FC = () => {
     const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
     const [isEditTemplate, setIsEditTemplate] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("Turnover Ratio Report");
 
     // Text column header filter
@@ -592,6 +595,15 @@ const TurnoverRatioReport: React.FC = () => {
             if (res.data.data.reportInfo?.Report_Name) {
                 setReportName(res.data.data.reportInfo.Report_Name);
             }
+            const reportInfo = res.data?.data?.reportInfo;
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
             if (res.data.data.reportInfo?.Parent_Report) {
                 setParentReportName(res.data.data.reportInfo.Parent_Report);
             }
@@ -686,6 +698,7 @@ const TurnoverRatioReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: payloadColumns,
                     presetConfig: presetConfigPayload,
                 });
@@ -699,6 +712,7 @@ const TurnoverRatioReport: React.FC = () => {
                     abstractColumns: payloadColumns,
                     expandedColumns: payloadColumns,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                     presetConfig: presetConfigPayload,
                 });
                 toast.success("Template Saved Successfully");
@@ -821,6 +835,7 @@ const TurnoverRatioReport: React.FC = () => {
                         setIsEditTemplate(false);
                         setSelectedTemplateId(null);
                         setReportName("");
+                        setIsMobileTemplate(false);
                         setTemplateConfig(null);
                         setGroupBy([]);
                         setSalesDivisor(null);
@@ -831,11 +846,20 @@ const TurnoverRatioReport: React.FC = () => {
                         return;
                     }
                     setIsEditTemplate(true);
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
                     loadTemplate(template.Report_Id);
                 }}
                 onQuickSave={(parentName) => {
                     setParentReportName(parentName || "Turnover Ratio Report");
-                    if (!selectedTemplateId) setReportName("");
+                    if (!selectedTemplateId) {
+                        setReportName("");
+                        setIsMobileTemplate(false);
+                    }
                     setSaveDialogOpen(true);
                 }}
                 settingsSlot={
@@ -1340,13 +1364,26 @@ const TurnoverRatioReport: React.FC = () => {
             <Dialog open={saveDialogOpen} onClose={() => setSaveDialogOpen(false)}>
                 <DialogTitle>{isEditTemplate ? "Edit Template" : "Create Template"}</DialogTitle>
                 <DialogContent sx={{ pt: "12px !important", minWidth: 320 }}>
-                    <TextField
-                        fullWidth
-                        size="small"
-                        label="Report Name"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+                        <TextField
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setSaveDialogOpen(false)}>Cancel</Button>

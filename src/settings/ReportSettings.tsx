@@ -8,7 +8,9 @@ import {
     Button,
     CircularProgress,
     Paper,
-    Grid
+    Grid,
+    Checkbox,
+    FormControlLabel
 } from "@mui/material";
 import { AxiosError } from "axios";
 import dayjs from "dayjs";
@@ -40,6 +42,7 @@ const ReportSettings: React.FC = () => {
     const [selectedSetting, setSelectedSetting] = useState<Settings | null>(null);
 
     const [reportName, setReportName] = useState("");
+    const [isMobile, setIsMobile] = useState(false);
     const [type, setType] = useState<"Abstract" | "Expanded" | "">("");
 
     const [columns, setColumns] = useState<ColumnConfig[]>([]);
@@ -170,6 +173,12 @@ const ReportSettings: React.FC = () => {
 
             // 🔥 STEP 2: SET REPORT NAME
             setReportName(reportInfo.Report_Name);
+            setIsMobile(
+                reportInfo.Mobile === 1 ||
+                reportInfo.Mobile === true ||
+                reportInfo.mobile === 1 ||
+                reportInfo.mobile === true
+            );
 
             // 🔥 STEP 3: FIND PARENT SETTING
             const parentSetting = settingsList.find(
@@ -241,6 +250,7 @@ const ReportSettings: React.FC = () => {
                         reportId: Number(reportId),
                         typeId: Number(typeId),
                         reportName: reportName.trim(),
+                        mobile: isMobile ? 1 : 0,
                         columns
                     });
 
@@ -288,7 +298,8 @@ const ReportSettings: React.FC = () => {
                     expandedSP: selectedSetting.Expanded_SP,
                     abstractColumns: abstractColumns.filter(c => c.enabled),
                     expandedColumns: columns.filter(c => c.enabled),
-                    createdBy 
+                    createdBy,
+                    mobile: isMobile ? 1 : 0
                 };
 
                 const res = await SettingsService.saveReport(payload);
@@ -301,6 +312,7 @@ const ReportSettings: React.FC = () => {
                     }, 1200); // ⏳ delay
 
                     setReportName("");
+                    setIsMobile(false);
                     setColumns([]);
                     setAbstractColumns([]);
                     setType("");
@@ -417,15 +429,27 @@ const ReportSettings: React.FC = () => {
                                 ))}
                             </TextField>
 
-                            {/* Report Name */}
-                            <TextField
-                                fullWidth
-                                size="small"
-                                label="Report Name"
-                                value={reportName}
-                                onChange={(e) => setReportName(e.target.value)}
-                                sx={{ mb: 2 }}
-                            />
+                            {/* Report Name + Mobile Checkbox */}
+                            <Box display="flex" alignItems="center" gap={1} sx={{ mb: 2 }}>
+                                <TextField
+                                    fullWidth
+                                    size="small"
+                                    label="Report Name"
+                                    value={reportName}
+                                    onChange={(e) => setReportName(e.target.value)}
+                                />
+                                <FormControlLabel
+                                    control={
+                                        <Checkbox
+                                            size="small"
+                                            checked={isMobile}
+                                            onChange={(e) => setIsMobile(e.target.checked)}
+                                        />
+                                    }
+                                    label="Mobile"
+                                    sx={{ m: 0, whiteSpace: "nowrap" }}
+                                />
+                            </Box>
 
                             {/* Type */}
                             {selectedSetting && (

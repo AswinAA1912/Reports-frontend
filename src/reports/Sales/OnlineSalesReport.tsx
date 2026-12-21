@@ -19,6 +19,8 @@ import {
   IconButton,
   Typography,
   Switch,
+  Checkbox,
+  FormControlLabel,
   Dialog,
   DialogActions,
   DialogTitle,
@@ -135,6 +137,7 @@ const OnlineSalesReportPage: React.FC = () => {
 
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [reportName, setReportName] = useState("");
+  const [isMobileTemplate, setIsMobileTemplate] = useState(false);
   const [parentReportName, setParentReportName] = useState("");
   const [templateLoading, setTemplateLoading] = useState(false);
   const [tempFromDate, setTempFromDate] = useState(columnFilters?.Ledger_Date?.from || today);
@@ -185,6 +188,15 @@ const OnlineSalesReportPage: React.FC = () => {
 
       const abstractCols = absRes?.data?.data?.columns || [];
       const expandedCols = expRes?.data?.data?.columns || [];
+      const reportInfo = absRes?.data?.data?.reportInfo;
+      if (reportInfo) {
+        setIsMobileTemplate(
+          reportInfo.Mobile === 1 ||
+          reportInfo.Mobile === true ||
+          reportInfo.mobile === 1 ||
+          reportInfo.mobile === true
+        );
+      }
 
       setTemplateConfig({
         abstract: abstractCols,
@@ -959,6 +971,7 @@ const OnlineSalesReportPage: React.FC = () => {
           abstractSP: spConfig.abstractSP,
           expandedSP: spConfig.expandedSP,
           createdBy: Number(userData.id || 0),
+          mobile: isMobileTemplate ? 1 : 0,
 
           abstractColumns: cleanColumns(abstractColumns),
           expandedColumns: cleanColumns(expandedColumns)
@@ -1009,6 +1022,7 @@ const OnlineSalesReportPage: React.FC = () => {
         reportId: selectedTemplateId,
         typeId: 1,
         reportName: reportName.trim(),
+        mobile: isMobileTemplate ? 1 : 0,
         columns: cleanEditColumns(abstractColumns)
       });
 
@@ -1016,6 +1030,7 @@ const OnlineSalesReportPage: React.FC = () => {
         reportId: selectedTemplateId,
         typeId: 2,
         reportName: reportName.trim(),
+        mobile: isMobileTemplate ? 1 : 0,
         columns: cleanEditColumns(expandedColumns)
       });
 
@@ -1047,6 +1062,7 @@ const OnlineSalesReportPage: React.FC = () => {
             setSelectedTemplateId(null);
             setIsEditTemplate(false);
             setReportName("");
+            setIsMobileTemplate(false);
             setTemplateConfig(null);
 
             setAbstractColumns(ABSTRACT_INITIAL_COLUMNS);
@@ -1056,6 +1072,13 @@ const OnlineSalesReportPage: React.FC = () => {
 
             return;
           }
+
+          setIsMobileTemplate(
+            template.Mobile === 1 ||
+            template.Mobile === true ||
+            template.mobile === 1 ||
+            template.mobile === true
+          );
 
           loadTemplate(
             template.Report_Id,
@@ -1067,6 +1090,7 @@ const OnlineSalesReportPage: React.FC = () => {
 
           if (!isEditTemplate) {
             setReportName("");
+            setIsMobileTemplate(false);
           }
 
           setSaveDialogOpen(true);
@@ -1345,13 +1369,26 @@ const OnlineSalesReportPage: React.FC = () => {
         </DialogTitle>
 
         <DialogContent>
-          <TextField
-            fullWidth
-            size="small"
-            label="Report Name"
-            value={reportName}
-            onChange={(e) => setReportName(e.target.value)}
-          />
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+            <TextField
+              fullWidth
+              size="small"
+              label="Report Name"
+              value={reportName}
+              onChange={(e) => setReportName(e.target.value)}
+            />
+            <FormControlLabel
+              control={
+                <Checkbox
+                  size="small"
+                  checked={isMobileTemplate}
+                  onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                />
+              }
+              label="Mobile"
+              sx={{ m: 0, whiteSpace: "nowrap" }}
+            />
+          </Box>
         </DialogContent>
 
         <DialogActions>

@@ -16,6 +16,8 @@ import {
     TextField,
     MenuItem,
     Tooltip,
+    Checkbox,
+    FormControlLabel,
     Dialog,
     DialogActions,
     DialogTitle,
@@ -292,6 +294,7 @@ const AccountingOutstandingReport: React.FC = () => {
     const [, setTemplateLoading] = useState(false);
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState(PARENT_REPORT_NAME);
 
     const [stockFilter, setStockFilter] = useState<"hasValues" | "zero" | "all">("hasValues");
@@ -831,6 +834,14 @@ const AccountingOutstandingReport: React.FC = () => {
             if (reportInfo?.Report_Name) {
                 setReportName(reportInfo.Report_Name);
             }
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
         } catch (err) {
             console.error(err);
             toast.error("Failed to load template ❌");
@@ -863,6 +874,7 @@ const AccountingOutstandingReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: payload,
                 });
                 toast.success("Template Updated Successfully ✅");
@@ -875,6 +887,7 @@ const AccountingOutstandingReport: React.FC = () => {
                     abstractColumns: payload,
                     expandedColumns: payload,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                 });
                 toast.success("Template Saved Successfully ✅");
             }
@@ -935,17 +948,25 @@ const AccountingOutstandingReport: React.FC = () => {
                 parentReportName={PARENT_REPORT_NAME}
                 onReportChange={(template: any) => {
                     if (!template) {
+                        setIsMobileTemplate(false);
                         handleResetSettings();
                         return;
                     }
                     setSelectedTemplateId(template.Report_Id);
                     setReportName(template.Report_Name);
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
                     loadTemplate(template.Report_Id);
                 }}
                 onQuickSave={(parentName: string) => {
                     setParentReportName(parentName || PARENT_REPORT_NAME);
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
                     setSaveDialogOpen(true);
                 }}
@@ -1522,13 +1543,26 @@ const AccountingOutstandingReport: React.FC = () => {
                 </DialogTitle>
 
                 <DialogContent>
-                    <TextField
-                        fullWidth
-                        size="small"
-                        label="Report Name"
-                        value={reportName}
-                        onChange={e => setReportName(e.target.value)}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={e => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
 
                 <DialogActions>

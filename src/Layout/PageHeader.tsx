@@ -558,6 +558,7 @@ const PageHeader: React.FC<PageHeaderProps> = ({
                 {templates.map((t) => (
                   <MenuItem key={t.Report_Id} value={Number(t.Report_Id)}>
                     {t.Report_Name}
+                    {(t.Mobile === 1 || t.Mobile === true || t.mobile === 1 || t.mobile === true) ? " *" : ""}
                   </MenuItem>
                 ))}
               </Select>

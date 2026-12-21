@@ -20,6 +20,8 @@ import {
     Tooltip,
     Button,
     Switch,
+    Checkbox,
+    FormControlLabel,
     Dialog,
     DialogTitle,
     DialogContent,
@@ -671,6 +673,7 @@ const PendingPurchaseOrder: React.FC = () => {
     const [isEditTemplate, setIsEditTemplate] = useState(false);
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("PENDING PURCHASE ORDER");
     const [spConfig] = useState({
         abstractSP: "Reporting_Online_Purchase_Order_VW",
@@ -1303,6 +1306,15 @@ const PendingPurchaseOrder: React.FC = () => {
             if (loadedReportName) {
                 setReportName(loadedReportName);
             }
+            const reportInfo = absRes.data?.data?.reportInfo || expRes.data?.data?.reportInfo;
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
 
             const loadedParentReport =
                 absRes.data?.data?.reportInfo?.Parent_Report ||
@@ -1407,6 +1419,7 @@ const PendingPurchaseOrder: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: trimmedReportName,
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: abstractPayload,
                 });
                 if (absUpdateRes?.data && absUpdateRes.data.success === false) {
@@ -1419,6 +1432,7 @@ const PendingPurchaseOrder: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: trimmedReportName,
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: expandedPayload,
                 });
                 if (expUpdateRes?.data && expUpdateRes.data.success === false) {
@@ -1437,6 +1451,7 @@ const PendingPurchaseOrder: React.FC = () => {
                     abstractColumns: abstractPayload,
                     expandedColumns: expandedPayload,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                 });
                 if (saveRes?.data && saveRes.data.success === false) {
                     throw new Error(saveRes.data.message || "Save Failed");
@@ -1706,6 +1721,7 @@ const PendingPurchaseOrder: React.FC = () => {
                         setIsEditTemplate(false);
                         setSelectedTemplateId(null);
                         setReportName("");
+                        setIsMobileTemplate(false);
                         setParentReportName("PENDING PURCHASE ORDER");
                         setTemplateConfig(null);
 
@@ -1746,6 +1762,12 @@ const PendingPurchaseOrder: React.FC = () => {
                     setIsEditTemplate(true);
                     setSelectedTemplateId(template.Report_Id);
                     setReportName(template.Report_Name);
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
 
                     loadTemplate(template.Report_Id);
                 }}
@@ -1754,6 +1776,7 @@ const PendingPurchaseOrder: React.FC = () => {
 
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
 
                     setSaveDialogOpen(true);
@@ -2221,15 +2244,28 @@ const PendingPurchaseOrder: React.FC = () => {
                 </DialogTitle>
 
                 <DialogContent sx={{ minWidth: 350 }}>
-                    <TextField
-                        fullWidth
-                        autoFocus
-                        label="Report Name"
-                        size="small"
-                        margin="dense"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.5 }}>
+                        <TextField
+                            fullWidth
+                            autoFocus
+                            label="Report Name"
+                            size="small"
+                            margin="dense"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
 
                 <DialogActions>

@@ -20,6 +20,8 @@ import {
     Typography,
     Tooltip,
     Switch,
+    Checkbox,
+    FormControlLabel,
     Dialog,
     DialogTitle,
     DialogContent,
@@ -191,6 +193,7 @@ const LedgerItemWiseDetails: React.FC = () => {
     const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
     const [isEditTemplate, setIsEditTemplate] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("");
 
     const SP_MAP = {
@@ -453,6 +456,15 @@ const LedgerItemWiseDetails: React.FC = () => {
             if (res.data.data.reportInfo?.Report_Name) {
                 setReportName(res.data.data.reportInfo.Report_Name);
             }
+            const reportInfo = res.data?.data?.reportInfo;
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
 
             if (res.data.data.reportInfo?.Parent_Report) {
                 setParentReportName(
@@ -540,6 +552,7 @@ const LedgerItemWiseDetails: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: payloadColumns
                 });
 
@@ -557,7 +570,8 @@ const LedgerItemWiseDetails: React.FC = () => {
                     expandedSP: SP_MAP.Abstract,
                     abstractColumns: payloadColumns,
                     expandedColumns: payloadColumns,
-                    createdBy
+                    createdBy,
+                    mobile: isMobileTemplate ? 1 : 0
                 });
 
                 toast.success("Template Saved Successfully ✅");
@@ -712,6 +726,7 @@ const LedgerItemWiseDetails: React.FC = () => {
                         setIsEditTemplate(false);
                         setSelectedTemplateId(null);
                         setReportName("");
+                        setIsMobileTemplate(false);
                         setParentReportName("");
                         setTemplateConfig(null);
 
@@ -751,6 +766,12 @@ const LedgerItemWiseDetails: React.FC = () => {
                     setIsEditTemplate(true);
                     setSelectedTemplateId(template.Report_Id);
                     setReportName(template.Report_Name);
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
 
                     loadTemplate(template.Report_Id);
                 }}
@@ -760,6 +781,7 @@ const LedgerItemWiseDetails: React.FC = () => {
 
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
 
                     setSaveDialogOpen(true);
@@ -1282,15 +1304,28 @@ const LedgerItemWiseDetails: React.FC = () => {
                 </DialogTitle>
 
                 <DialogContent>
-                    <TextField
-                        fullWidth
-                        size="small"
-                        label="Report Name"
-                        value={reportName}
-                        onChange={(e) =>
-                            setReportName(e.target.value)
-                        }
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={(e) =>
+                                setReportName(e.target.value)
+                            }
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
 
                 <DialogActions>

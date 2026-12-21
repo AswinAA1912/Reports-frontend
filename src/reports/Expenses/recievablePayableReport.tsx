@@ -13,6 +13,8 @@ import {
     Typography,
     IconButton,
     Button,
+    Checkbox,
+    FormControlLabel,
     Dialog,
     DialogTitle,
     DialogContent,
@@ -265,6 +267,7 @@ const OutstandingManagementReport: React.FC = () => {
     // Template state
     const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
     const [reportName, setReportName] = useState<string>("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState<boolean>(false);
     const [saveDialogOpen, setSaveDialogOpen] = useState<boolean>(false);
     const [parentReportName, setParentReportName] = useState<string>("RECIEVABLE PAYABLE");
 
@@ -408,6 +411,14 @@ const OutstandingManagementReport: React.FC = () => {
             if (reportInfo?.Report_Name) {
                 setReportName(reportInfo.Report_Name);
             }
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
 
             // Extract saved aging scale configuration from Database Preset_Config, columns, or fallback to localStorage
             const rawPreset = reportInfo?.Preset_Config;
@@ -498,6 +509,7 @@ const OutstandingManagementReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: payloadColumns,
                     presetConfig: { scales },
                 });
@@ -512,6 +524,7 @@ const OutstandingManagementReport: React.FC = () => {
                     abstractColumns: payloadColumns,
                     expandedColumns: payloadColumns,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                     presetConfig: { scales },
                 });
                 const newId = (res as any)?.data?.reportId;
@@ -686,18 +699,26 @@ const OutstandingManagementReport: React.FC = () => {
                     if (!template) {
                         setSelectedTemplateId(null);
                         setReportName("");
+                        setIsMobileTemplate(false);
                         setScales(INITIAL_DEFAULT_SCALES);
                         setTempScales(INITIAL_DEFAULT_SCALES);
                         return;
                     }
                     setSelectedTemplateId(template.Report_Id);
                     setReportName(template.Report_Name);
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
                     loadTemplate(template.Report_Id);
                 }}
                 onQuickSave={(parentName) => {
                     setParentReportName(parentName || "RECIEVABLE PAYABLE");
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
                     setSaveDialogOpen(true);
                 }}
@@ -1090,17 +1111,29 @@ const OutstandingManagementReport: React.FC = () => {
                     {selectedTemplateId ? "Update Template" : "Save as Template"}
                 </DialogTitle>
                 <DialogContent>
-                    <TextField
-                        autoFocus
-                        margin="dense"
-                        label="Template Name"
-                        fullWidth
-                        size="small"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                        placeholder="Template name"
-                        sx={{ mt: 1 }}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            margin="dense"
+                            label="Template Name"
+                            fullWidth
+                            size="small"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                            placeholder="Template name"
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
                 <DialogActions sx={{ px: 3, pb: 2 }}>
                     <Button
@@ -1138,17 +1171,29 @@ const OutstandingManagementReport: React.FC = () => {
                     {selectedTemplateId ? "Update Template" : "Save as Template"}
                 </DialogTitle>
                 <DialogContent>
-                    <TextField
-                        autoFocus
-                        margin="dense"
-                        label="Template Name"
-                        fullWidth
-                        size="small"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                        placeholder="Template name"
-                        sx={{ mt: 1 }}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            margin="dense"
+                            label="Template Name"
+                            fullWidth
+                            size="small"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                            placeholder="Template name"
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
                 <DialogActions sx={{ px: 3, pb: 2 }}>
                     <Button

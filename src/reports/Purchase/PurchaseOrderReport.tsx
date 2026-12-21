@@ -16,6 +16,8 @@ import {
     Tooltip,
     Button,
     Switch,
+    Checkbox,
+    FormControlLabel,
     Dialog,
     DialogTitle,
     DialogContent,
@@ -247,6 +249,7 @@ const PurchaseOrder: React.FC = () => {
 
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("");
 
     const [spConfig, setSpConfig] = useState({
@@ -660,6 +663,15 @@ const PurchaseOrder: React.FC = () => {
                     absRes.data.data.reportInfo.Report_Name
                 );
             }
+            const reportInfo = absRes.data?.data?.reportInfo || expRes.data?.data?.reportInfo;
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
 
             if (absRes.data?.data?.reportInfo?.Parent_Report) {
                 setParentReportName(
@@ -752,6 +764,7 @@ const PurchaseOrder: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: abstractPayload
                 });
 
@@ -759,6 +772,7 @@ const PurchaseOrder: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: expandedPayload
                 });
 
@@ -771,7 +785,8 @@ const PurchaseOrder: React.FC = () => {
                     expandedSP: spConfig.expandedSP,
                     abstractColumns: abstractPayload,
                     expandedColumns: expandedPayload,
-                    createdBy
+                    createdBy,
+                    mobile: isMobileTemplate ? 1 : 0
                 });
 
                 toast.success("Template Saved Successfully");
@@ -1017,6 +1032,7 @@ const PurchaseOrder: React.FC = () => {
                         setIsEditTemplate(false);
                         setSelectedTemplateId(null);
                         setReportName("");
+                        setIsMobileTemplate(false);
                         setParentReportName("");
                         setTemplateConfig(null);
 
@@ -1052,6 +1068,12 @@ const PurchaseOrder: React.FC = () => {
                     setIsEditTemplate(true);
                     setSelectedTemplateId(template.Report_Id);
                     setReportName(template.Report_Name);
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
 
                     loadTemplate(template.Report_Id);
                 }}
@@ -1060,6 +1082,7 @@ const PurchaseOrder: React.FC = () => {
 
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
 
                     setSaveDialogOpen(true);
@@ -1484,17 +1507,30 @@ const PurchaseOrder: React.FC = () => {
                 </DialogTitle>
 
                 <DialogContent sx={{ minWidth: 350 }}>
-                    <TextField
-                        fullWidth
-                        autoFocus
-                        label="Report Name"
-                        size="small"
-                        margin="dense"
-                        value={reportName}
-                        onChange={(e) =>
-                            setReportName(e.target.value)
-                        }
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.5 }}>
+                        <TextField
+                            fullWidth
+                            autoFocus
+                            label="Report Name"
+                            size="small"
+                            margin="dense"
+                            value={reportName}
+                            onChange={(e) =>
+                                setReportName(e.target.value)
+                            }
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
 
                 <DialogActions>

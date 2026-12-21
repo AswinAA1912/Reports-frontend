@@ -15,6 +15,7 @@ import {
     IconButton,
     Menu,
     Switch,
+    Checkbox,
     Typography,
     TextField,
     MenuItem,
@@ -233,6 +234,7 @@ const RateMasterAdminReport: React.FC = () => {
     const [, setIsEditTemplate] = useState(false);
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
 
     const [columnFilters, setColumnFilters] = useState<Record<string, string[] | undefined>>({});
     const [aggregationMode, setAggregationMode] = useState<Record<string, "sum" | "avg">>({});
@@ -362,6 +364,15 @@ const RateMasterAdminReport: React.FC = () => {
                 } else if (settings.reportInfo?.Report_Name) {
                     setReportName(settings.reportInfo.Report_Name);
                 }
+                const info = settings.reportInfo || settings;
+                if (info) {
+                    setIsMobileTemplate(
+                        info.Mobile === 1 ||
+                        info.Mobile === true ||
+                        info.mobile === 1 ||
+                        info.mobile === true
+                    );
+                }
                 setIsEditTemplate(true);
             }
         } catch (err) {
@@ -375,6 +386,7 @@ const RateMasterAdminReport: React.FC = () => {
     const handleClearTemplate = () => {
         setSelectedTemplateId(null);
         setReportName("");
+        setIsMobileTemplate(false);
         setIsEditTemplate(false);
         setColumns(ALL_COLUMNS_METADATA.map((c, index) => ({
             ...c,
@@ -410,6 +422,7 @@ const RateMasterAdminReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: abstractPayload,
                     presetConfig: templateDbConfig,
                 });
@@ -417,6 +430,7 @@ const RateMasterAdminReport: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: abstractPayload,
                     presetConfig: templateDbConfig,
                 });
@@ -435,6 +449,7 @@ const RateMasterAdminReport: React.FC = () => {
                     abstractColumns: abstractPayload,
                     expandedColumns: abstractPayload,
                     createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
                     presetConfig: templateDbConfig,
                 });
 
@@ -891,12 +906,19 @@ const RateMasterAdminReport: React.FC = () => {
                     } else {
                         setSelectedTemplateId(template.Report_Id);
                         setReportName(template.Report_Name || "");
+                        setIsMobileTemplate(
+                            template.Mobile === 1 ||
+                            template.Mobile === true ||
+                            template.mobile === 1 ||
+                            template.mobile === true
+                        );
                         handleLoadTemplate(template.Report_Id);
                     }
                 }}
                 onQuickSave={() => {
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
                     setSaveDialogOpen(true);
                 }}
@@ -1321,14 +1343,28 @@ const RateMasterAdminReport: React.FC = () => {
                     {selectedTemplateId ? "Update Template" : "Save as Template"}
                 </DialogTitle>
                 <DialogContent>
-                    <TextField
-                        autoFocus
-                        margin="dense"
-                        label="Template Name"
-                        fullWidth
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            margin="dense"
+                            label="Template Name"
+                            fullWidth
+                            size="small"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setSaveDialogOpen(false)} color="warning">

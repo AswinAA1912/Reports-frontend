@@ -19,6 +19,8 @@ import {
     MenuItem,
     DialogActions,
     Button,
+    Checkbox,
+    FormControlLabel,
 } from "@mui/material";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import GroupWorkIcon from "@mui/icons-material/GroupWork";
@@ -131,6 +133,7 @@ const CostingReport: React.FC = () => {
 
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const [parentReportName, setParentReportName] = useState("");
     const [expandedStockItems, setExpandedStockItems] = useState<string[]>([]);
 
@@ -578,6 +581,15 @@ const CostingReport: React.FC = () => {
             if (absRes.data.data.reportInfo?.Report_Name) {
                 setReportName(absRes.data.data.reportInfo.Report_Name);
             }
+            const reportInfo = absRes.data?.data?.reportInfo || expRes.data?.data?.reportInfo;
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
 
             if (absRes.data.data.reportInfo?.Parent_Report) {
                 setParentReportName(
@@ -719,6 +731,8 @@ const CostingReport: React.FC = () => {
 
                     reportName: reportName.trim(),
 
+                    mobile: isMobileTemplate ? 1 : 0,
+
                     columns: payload,
                 });
 
@@ -743,6 +757,8 @@ const CostingReport: React.FC = () => {
                     expandedColumns: payload,
 
                     createdBy,
+
+                    mobile: isMobileTemplate ? 1 : 0,
                 });
 
                 toast.success(
@@ -908,6 +924,7 @@ const CostingReport: React.FC = () => {
                         setSelectedTemplateId(null);
                         setIsEditTemplate(false);
                         setReportName("");
+                        setIsMobileTemplate(false);
 
                         return;
                     }
@@ -920,6 +937,12 @@ const CostingReport: React.FC = () => {
                     setSelectedTemplateId(reportId);
 
                     setIsEditTemplate(true);
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
 
                     loadTemplate(reportId);
                 }}
@@ -930,6 +953,7 @@ const CostingReport: React.FC = () => {
 
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
 
                     setSaveDialogOpen(true);
@@ -1792,17 +1816,28 @@ const CostingReport: React.FC = () => {
                 </DialogTitle>
 
                 <DialogContent>
-
-                    <TextField
-                        fullWidth
-                        size="small"
-                        label="Report Name"
-                        value={reportName}
-                        onChange={(e) =>
-                            setReportName(e.target.value)
-                        }
-                    />
-
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={(e) =>
+                                setReportName(e.target.value)
+                            }
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
 
                 <DialogActions>

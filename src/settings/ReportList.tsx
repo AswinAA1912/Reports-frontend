@@ -35,6 +35,8 @@ type TemplateType = {
 type ReportItem = {
     Report_Id: number;
     Report_Name: string;
+    Mobile?: number | boolean;
+    mobile?: number | boolean;
     templates: TemplateType[];
     CreatedBy: number;
     CreatedByName: string;
@@ -286,6 +288,12 @@ const ReportList: React.FC = () => {
                                                             {/* 3️⃣ Template Name */}
                                                             <TableCell sx={{ fontWeight: 500 }}>
                                                                 {report.Report_Name}
+                                                                {(report.Mobile === 1 ||
+                                                                    report.Mobile === true ||
+                                                                    report.mobile === 1 ||
+                                                                    report.mobile === true)
+                                                                    ? " *"
+                                                                    : ""}
                                                             </TableCell>
 
                                                             {/* 4️⃣ Type */}

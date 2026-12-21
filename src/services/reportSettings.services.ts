@@ -58,6 +58,7 @@ export interface SaveReportPayload {
     abstractColumns: ColumnPayload[];
     expandedColumns: ColumnPayload[];
     createdBy: number;
+    mobile?: number;
     presetConfig?: any;
 }
 
@@ -65,6 +66,7 @@ type UpdateReportPayload = {
     reportId: number;
     typeId: number;
     reportName?: string;
+    mobile?: number;
 
     columns?: any[];
 

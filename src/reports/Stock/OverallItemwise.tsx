@@ -18,6 +18,7 @@ import {
     DialogContent,
     DialogActions,
     Switch,
+    Checkbox,
     FormControlLabel,
     FormControl,
     Menu,
@@ -1972,6 +1973,7 @@ const OverallItemwise: React.FC = () => {
     const [exportType, setExportType] = useState<"excel" | "pdf">("excel");
     const [exportDetails, setExportDetails] = useState(false);
     const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
     const parentReportName = "GROUP WISE ITEM";
     const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
 
@@ -2631,12 +2633,14 @@ const OverallItemwise: React.FC = () => {
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: payloadColumns
                 });
                 await SettingsService.updateReport({
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
                     columns: payloadColumns
                 });
                 toast.success("Template Updated Successfully ✅");
@@ -2651,7 +2655,8 @@ const OverallItemwise: React.FC = () => {
                     expandedSP: "SP_Get_EmployeeReport_EmployeeInvoices_with_ITEM",
                     abstractColumns: payloadColumns,
                     expandedColumns: payloadColumns,
-                    createdBy
+                    createdBy,
+                    mobile: isMobileTemplate ? 1 : 0
                 });
                 toast.success("Template Saved Successfully ✅");
             }
@@ -2675,6 +2680,12 @@ const OverallItemwise: React.FC = () => {
             const data = res?.data?.data || {};
             if (res.data.success && data.reportInfo) {
                 setReportName(data.reportInfo.Report_Name || "");
+                setIsMobileTemplate(
+                    data.reportInfo.Mobile === 1 ||
+                    data.reportInfo.Mobile === true ||
+                    data.reportInfo.mobile === 1 ||
+                    data.reportInfo.mobile === true
+                );
             }
 
             const templateCols = Array.isArray(data.abstractColumns)
@@ -2986,16 +2997,24 @@ const OverallItemwise: React.FC = () => {
                 }}
                 onReportChange={(template) => {
                     if (!template || !template.Report_Id) {
+                        setIsMobileTemplate(false);
                         handleClearTemplate();
                     } else {
                         setSelectedTemplateId(template.Report_Id);
                         setReportName(template.Report_Name || "");
+                        setIsMobileTemplate(
+                            template.Mobile === 1 ||
+                            template.Mobile === true ||
+                            template.mobile === 1 ||
+                            template.mobile === true
+                        );
                         handleLoadTemplate(template.Report_Id);
                     }
                 }}
                 onQuickSave={() => {
                     if (!selectedTemplateId) {
                         setReportName("");
+                        setIsMobileTemplate(false);
                     }
                     setSaveDialogOpen(true);
                 }}
@@ -3620,16 +3639,28 @@ const OverallItemwise: React.FC = () => {
                     {selectedTemplateId ? "Update Template" : "Save as Template"}
                 </DialogTitle>
                 <DialogContent>
-                    <TextField
-                        autoFocus
-                        margin="dense"
-                        label="Template Name"
-                        fullWidth
-                        size="small"
-                        value={reportName}
-                        onChange={(e) => setReportName(e.target.value)}
-                        sx={{ mt: 1 }}
-                    />
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            margin="dense"
+                            label="Template Name"
+                            fullWidth
+                            size="small"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
                 </DialogContent>
                 <DialogActions sx={{ px: 3, pb: 2 }}>
                     <Button onClick={() => setSaveDialogOpen(false)} color="warning" sx={{ textTransform: "none" }}>

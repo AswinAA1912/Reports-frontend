@@ -796,12 +796,17 @@ const PurchaseDelivery: React.FC = () => {
                 if (totalInvoiceAmt > 0) {
                     return totalPaid >= totalInvoiceAmt - 1 ? "COMPLETED" : "NOT COMPLETED";
                 }
-                return row.status === "COMPLETED" ? "COMPLETED" : "NOT COMPLETED";
+                // If invoice amount is unknown, only mark COMPLETED if a payment record exists and row wasn't marked unpaid
+                return totalPaid > 0 && row.status === "COMPLETED" ? "COMPLETED" : "NOT COMPLETED";
             }
 
+            // Before live payment list loads (or if no PIN_Id), never mark COMPLETED if no payment voucher exists
+            if (!row.paymentNo || row.paymentNo === "-") {
+                return "NOT COMPLETED";
+            }
             return row.status === "COMPLETED" ? "COMPLETED" : "NOT COMPLETED";
         },
-        [onlinePaymentMap]
+        [onlinePaymentMap, hasValidInvoiceForRow]
     );
 
     // Quick status counts derived from baseFilteredData

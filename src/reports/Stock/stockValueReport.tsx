@@ -54,6 +54,7 @@ export interface StockValuePresetConfig {
     toggleMode: "Abstract" | "Expanded";
     expanded?: Record<string, boolean>;
     expandedGroupPaths: string[];
+    expandedLevels?: number[];
     selectedFilters: Record<string, any>;
     selectedLevel2ByType: Record<number, string>;
     stockFilter: "hasValues" | "zero" | "all";
@@ -403,14 +404,18 @@ export const sortStockValueGroups = (
 
 export const flattenStockValueTree = (
     groups: StockValueGroupNode[],
-    expanded: Record<string, boolean>
+    expanded: Record<string, boolean>,
+    expandedLevels?: number[]
 ): FlattenedStockValueRow[] => {
     const result: FlattenedStockValueRow[] = [];
     let serial = 0;
 
     const walk = (nodes: StockValueGroupNode[], depth: number) => {
         nodes.forEach((g) => {
-            const isOpen = Boolean(expanded[g.id]);
+            const isOpen =
+                expanded[g.id] !== undefined
+                    ? Boolean(expanded[g.id])
+                    : Boolean(expandedLevels?.includes(depth));
             result.push({
                 kind: "group",
                 node: g,
@@ -473,6 +478,7 @@ const StockValueReport: React.FC = () => {
     const [rawData, setRawData] = useState<stockWiseReport[]>([]);
     const [groupConfig, setGroupConfig] = useState<StockGroupConfig[]>([]);
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+    const [expandedLevels, setExpandedLevels] = useState<number[]>([]);
     const [page, setPage] = useState(1);
     const [rowsPerPage, setRowsPerPage] = useState(100);
 
@@ -665,6 +671,7 @@ const StockValueReport: React.FC = () => {
                     setRawData([]);
                     if (!preserveExpandedOnceRef.current) {
                         setExpanded({});
+        setExpandedLevels([]);
                     }
                     preserveExpandedOnceRef.current = false;
                     setPage(1);
@@ -690,6 +697,7 @@ const StockValueReport: React.FC = () => {
                 preserveExpandedOnceRef.current = false;
             } else {
                 setExpanded({});
+        setExpandedLevels([]);
             }
             setPage(1);
         } catch (err) {
@@ -714,6 +722,7 @@ const StockValueReport: React.FC = () => {
         setSelectedLevel2([]);
         if (!preserveExpandedOnceRef.current && !pendingTemplateRef.current) {
             setExpanded({});
+        setExpandedLevels([]);
         }
         setPage(1);
     }, [selectedFilters, toggleMode]);
@@ -821,6 +830,7 @@ const StockValueReport: React.FC = () => {
     useEffect(() => {
         if (!preserveExpandedOnceRef.current && !pendingTemplateRef.current) {
             setExpanded({});
+        setExpandedLevels([]);
         }
         setPage(1);
     }, [selectedLevel2]);
@@ -870,8 +880,8 @@ const StockValueReport: React.FC = () => {
 
     const flattenedRows = useMemo(() => {
         if (!hasGrouping) return [];
-        return flattenStockValueTree(finalGroups, expanded);
-    }, [hasGrouping, finalGroups, expanded]);
+        return flattenStockValueTree(finalGroups, expanded, expandedLevels);
+    }, [hasGrouping, finalGroups, expanded, expandedLevels]);
 
     useEffect(() => {
         const total = hasGrouping ? flattenedRows.length : sortedFlatItems.length;
@@ -920,6 +930,7 @@ const StockValueReport: React.FC = () => {
             expandedGroupPaths: Object.keys(restoredExpanded).filter(
                 (k) => restoredExpanded[k]
             ),
+            expandedLevels: Array.isArray(config.expandedLevels) ? config.expandedLevels : [],
             selectedFilters: config.selectedFilters || {},
             selectedLevel2ByType: config.selectedLevel2ByType || {},
             stockFilter: config.stockFilter || "hasValues",
@@ -940,6 +951,7 @@ const StockValueReport: React.FC = () => {
             setNumRangeFilter(normalizedConfig.rangeFilter || {});
             setNumSortConfig(normalizedConfig.sortConfig || null);
             setExpanded(restoredExpanded);
+            setExpandedLevels(normalizedConfig.expandedLevels || []);
             setPage(1);
             setTemplateLoadTick((t) => t + 1);
         }
@@ -1012,6 +1024,7 @@ const StockValueReport: React.FC = () => {
         setSelectedTemplateId(null);
         setReportName("");
         setExpanded({});
+        setExpandedLevels([]);
         setSelectedFilters({});
         setSelectedLevel2ByType({});
         setStockFilter("hasValues");
@@ -1039,6 +1052,7 @@ const StockValueReport: React.FC = () => {
             const presetConfig: StockValuePresetConfig = {
                 toggleMode,
                 expandedGroupPaths,
+                ...(expandedLevels.length > 0 ? { expandedLevels } : {}),
                 selectedFilters,
                 selectedLevel2ByType,
                 stockFilter,
@@ -1185,6 +1199,40 @@ const StockValueReport: React.FC = () => {
     };
 
     /* ================= HEADER HELPERS ================= */
+
+    const collectGroupIdsAtDepth = (
+        nodes: StockValueGroupNode[],
+        targetDepth: number,
+        curDepth = 0,
+        out: string[] = []
+    ): string[] => {
+        nodes.forEach((n) => {
+            if (curDepth === targetDepth) {
+                out.push(n.id);
+            } else if (n.children.length > 0) {
+                collectGroupIdsAtDepth(n.children, targetDepth, curDepth + 1, out);
+            }
+        });
+        return out;
+    };
+
+    const handleToggleGroupLevel = (targetDepth: number, currentlyExpanded: boolean) => {
+        const ids = collectGroupIdsAtDepth(finalGroups, targetDepth);
+        const nextVal = !currentlyExpanded;
+        setExpanded((prev) => {
+            const next = { ...prev };
+            ids.forEach((id) => {
+                next[id] = nextVal;
+            });
+            return next;
+        });
+        setExpandedLevels((prev) => {
+            if (nextVal) {
+                return prev.includes(targetDepth) ? prev : [...prev, targetDepth];
+            }
+            return prev.filter((d) => d !== targetDepth);
+        });
+    };
 
     const renderNameHeader = (label: string) => {
         const isActive = numSortConfig?.key === "Name";
@@ -1713,10 +1761,10 @@ const StockValueReport: React.FC = () => {
                                                     <TableRow
                                                         key={row.node.id}
                                                         onClick={() =>
-                                                            setExpanded((p) => ({
-                                                                ...p,
-                                                                [row.node.id]: !p[row.node.id],
-                                                            }))
+                                                            handleToggleGroupLevel(
+                                                                row.depth,
+                                                                row.isExpanded
+                                                            )
                                                         }
                                                         sx={{
                                                             background: rowBg,
@@ -1737,11 +1785,10 @@ const StockValueReport: React.FC = () => {
                                                                     size="small"
                                                                     onClick={(e) => {
                                                                         e.stopPropagation();
-                                                                        setExpanded((p) => ({
-                                                                            ...p,
-                                                                            [row.node.id]:
-                                                                                !p[row.node.id],
-                                                                        }));
+                                                                        handleToggleGroupLevel(
+                                                                            row.depth,
+                                                                            row.isExpanded
+                                                                        );
                                                                     }}
                                                                 >
                                                                     {row.isExpanded ? (
@@ -1768,11 +1815,10 @@ const StockValueReport: React.FC = () => {
                                                                         size="small"
                                                                         onClick={(e) => {
                                                                             e.stopPropagation();
-                                                                            setExpanded((p) => ({
-                                                                                ...p,
-                                                                                [row.node.id]:
-                                                                                    !p[row.node.id],
-                                                                            }));
+                                                                            handleToggleGroupLevel(
+                                                                                row.depth,
+                                                                                row.isExpanded
+                                                                            );
                                                                         }}
                                                                         sx={{
                                                                             p: 0.25,

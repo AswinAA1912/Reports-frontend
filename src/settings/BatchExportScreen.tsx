@@ -1931,7 +1931,11 @@ const CUSTOM_CATALOG_OVERRIDES: Record<string, Partial<ReportDefinition>> = {
                     });
                 }
 
-                const flattenedRows = flattenStockValueTree(sorted, expandedMap);
+                const flattenedRows = flattenStockValueTree(
+                    sorted,
+                    expandedMap,
+                    templateCfg?.expandedLevels
+                );
 
                 return {
                     type: "stockValue",

@@ -397,7 +397,7 @@ export const getGodownOptionsFromTripDetails = (tripDetails: TripDetailApiItem[]
         const g = toCleanString(row.Godown_Name);
         if (g) set.add(g);
     });
-    return ["All Godown", ...Array.from(set).sort((a, b) => a.localeCompare(b))];
+    return ["All Godown", ...Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))];
 };
 
 export const buildStaffMapByTransId = (
@@ -456,7 +456,7 @@ export const buildTripwiseReportData = (
         const cat = toCleanString(item.Cost_Category) || toCleanString(item.Cost_Category_Allias);
         if (cat) staffCategorySet.add(cat);
     });
-    const staffCategories = Array.from(staffCategorySet).sort((a, b) => a.localeCompare(b));
+    const staffCategories = Array.from(staffCategorySet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
 
     // Group rows by trip ID (ST_Inv_Id fallback to Trans_Id)
     const tripOrder: string[] = [];
@@ -1120,7 +1120,7 @@ export const extractGodownMasterNames = (payload: any): string[] => {
         names.push(name);
     });
 
-    return names.sort((a, b) => a.localeCompare(b));
+    return names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
 };
 
 export const extractTripDetailedChallan = (payload: any): TripDetailedDatasets => {

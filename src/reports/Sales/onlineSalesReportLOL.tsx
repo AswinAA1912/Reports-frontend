@@ -980,8 +980,8 @@ const OnlineSalesReportLOL: React.FC = () => {
             }
 
             return sortConfig.order === "asc"
-                ? String(aVal).localeCompare(String(bVal))
-                : String(bVal).localeCompare(String(aVal));
+                ? String(aVal).localeCompare(String(bVal), undefined, { numeric: true, sensitivity: "base" })
+                : String(bVal).localeCompare(String(aVal), undefined, { numeric: true, sensitivity: "base" });
         });
     }, [numFilteredAndSortedRows, numSortConfig, sortConfig]);
 
@@ -1057,8 +1057,8 @@ const OnlineSalesReportLOL: React.FC = () => {
                     }
 
                     return sortConfig.order === "asc"
-                        ? String(aVal).localeCompare(String(bVal))
-                        : String(bVal).localeCompare(String(aVal));
+                        ? String(aVal).localeCompare(String(bVal), undefined, { numeric: true, sensitivity: "base" })
+                        : String(bVal).localeCompare(String(aVal), undefined, { numeric: true, sensitivity: "base" });
                 });
             }
 
@@ -1243,8 +1243,8 @@ const OnlineSalesReportLOL: React.FC = () => {
 
             // String column
             return order === "asc"
-                ? a.localeCompare(b)
-                : b.localeCompare(a);
+                ? a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+                : b.localeCompare(a, undefined, { numeric: true, sensitivity: "base" });
         });
     };
 

@@ -1598,9 +1598,9 @@ export const buildPurchaseDeliveryDataset = (
                         itemName: cleanItemName(it.itemName),
                         orderedQty: it.orderedTons,
                         tonnage: formatKgQuantity(it.orderedTons),
-                        rate: it.ratePerTon || "As recorded",
-                        amount: it.itemAmount || "As recorded",
-                        unit: "Bags",
+                        rate: it.ratePerTon && it.ratePerTon > 0 ? it.ratePerTon : "-",
+                        amount: it.itemAmount && it.itemAmount > 0 ? it.itemAmount : "-",
+                        unit: "kg",
                         discount: "-",
                         qualityCondition: "Standard",
                     }));
@@ -1616,16 +1616,16 @@ export const buildPurchaseDeliveryDataset = (
                         concern: "SM AGRO",
                         billNo: cleanStr(inv.inwardJouNo || inv.invoiceNo || "-"),
                         billDate: inv.invoiceDate || order.orderDate,
-                        quantity: Math.round(inv.arrivedQty / 50) || inv.arrivedQty,
-                        unit: inv.unit || "Bags",
-                        billedRate: inv.rate || "As recorded",
+                        quantity: inv.arrivedQty || 0,
+                        unit: inv.unit && inv.unit !== "Bags" ? inv.unit : "kg",
+                        billedRate: inv.rate && inv.rate > 0 ? inv.rate : "-",
                         tonnageKg: inv.arrivedQty,
                         tonnage: formatKgQuantity(inv.arrivedQty),
                         batch: inv.batchNo || "-",
                         batchLocation: inv.batchLocation || "Main Location",
                         vehicleNo: inv.inwardVehicle || "TN 64 W 6487 / SD",
-                        rate: inv.rate || "As recorded",
-                        amount: inv.amount || "As recorded",
+                        rate: inv.rate && inv.rate > 0 ? inv.rate : "-",
+                        amount: inv.amount && inv.amount > 0 ? inv.amount : "-",
                         fromLocation: "Smt Mill",
                         status: "Completed",
                         billType: inv.billType || "OTHER GODOWN",
@@ -1871,11 +1871,19 @@ export const buildPurchaseDeliveryDataset = (
             return;
         }
 
-        const matchedPo = (poRows || []).find((p: any) => {
+        const arrProdId = cleanStr(arr.Product_Id || matchedTrip?.Product_Id);
+        const arrProdNorm = cleanItemName(arr.Product_Name || matchedTrip?.Product_Name || "").toLowerCase();
+        const poMatches = (poRows || []).filter((p: any) => {
             const transId = cleanStr(p.Trans_Id || p.PO_Id || p.OrderId || p.Id);
             const arrOrderId = cleanStr(matchedTrip?.OrderId || (arr as any).OrderId || (arr as any).Order_Id || (arr as any).PO_Id);
             return Boolean(arrOrderId && transId && arrOrderId === transId);
         });
+        const matchedPo =
+            poMatches.find((p: any) => {
+                const pId = cleanStr(p.Product_Id);
+                const pName = cleanItemName(p.Product_Name || p.Product_name || "").toLowerCase();
+                return (arrProdId && pId && arrProdId === pId) || (arrProdNorm && pName && pName === arrProdNorm);
+            }) || poMatches[0];
 
         const rawProd = cleanItemName(arr.Product_Name || matchedTrip?.Product_Name || "Item");
         const stockGroup = resolveGroup(arr, rawProd, arr.Product_Id || matchedTrip?.Product_Id);
@@ -1939,6 +1947,24 @@ export const buildPurchaseDeliveryDataset = (
         const fromLocation = cleanStr(arr.FromLocation || (matchedTrip as any)?.FromLocation) || "-";
         const location = cleanStr(arr.ToLocation || matchedTrip?.BatchLocation) || "-";
 
+        const arrUnit = cleanStr((arr as any).Units || (matchedTrip as any)?.Units) || "kg";
+        const arrRate = parseNum(
+            (matchedPo as any)?.Rate ??
+            (matchedPo as any)?.Item_Rate ??
+            (matchedPo as any)?.Taxable_Rate ??
+            (arr as any).Product_Rate ??
+            (arr as any).Rate ??
+            matchedTrip?.Gst_Rate
+        );
+        const rawArrAmt = parseNum(
+            (matchedPo as any)?.Amount ??
+            (matchedPo as any)?.Final_Amo ??
+            (arr as any).Purchase_Inv_Amount ??
+            (arr as any).Total_Value ??
+            matchedTrip?.Total_Value
+        );
+        const arrAmt = rawArrAmt > 0 ? rawArrAmt : (arrRate > 0 && qtyKg > 0 ? arrRate * qtyKg : 0);
+
         const singleInwardDetail = [{
             sNo: 1,
             tripId: arrTripId || arrId,
@@ -1953,9 +1979,9 @@ export const buildPurchaseDeliveryDataset = (
             concern: cleanStr((arr as any).Concern) || "-",
             billNo: inwardJou,
             billDate: arrivalDate,
-            quantity: Math.round(qtyKg / 50) || qtyKg,
-            unit: "Bags",
-            billedRate: matchedTrip?.Gst_Rate || "As recorded",
+            quantity: qtyKg,
+            unit: arrUnit,
+            billedRate: arrRate > 0 ? arrRate : "-",
             tonnageKg: qtyKg,
             tonnage: tonnageStr,
             batch: batchNo,
@@ -1969,9 +1995,9 @@ export const buildPurchaseDeliveryDataset = (
             itemName: rawProd,
             orderedQty: qtyKg,
             tonnage: tonnageStr,
-            rate: matchedTrip?.Gst_Rate || "As recorded",
-            amount: (arr as any).Purchase_Inv_Amount || matchedTrip?.Total_Value || "As recorded",
-            unit: "Bags",
+            rate: arrRate > 0 ? arrRate : "-",
+            amount: arrAmt > 0 ? arrAmt : "-",
+            unit: arrUnit,
             discount: "-",
             qualityCondition: "Standard",
         }];
@@ -2295,9 +2321,9 @@ export const buildPurchaseDeliveryDataset = (
             itemName: r.inwardItem,
             orderedQty: r.tonnageKg || 0,
             tonnage: r.tonnage || "-",
-            rate: "As recorded",
-            amount: r.paymentAmt || "As recorded",
-            unit: "Bags",
+            rate: "-",
+            amount: r.paymentAmt || "-",
+            unit: "kg",
             discount: "-",
             qualityCondition: "Standard",
         };
@@ -2310,16 +2336,16 @@ export const buildPurchaseDeliveryDataset = (
             concern: "SM AGRO",
             billNo: r.inwardJouNo || "-",
             billDate: r.orderDate || dayjs().format("YYYY-MM-DD"),
-            quantity: Math.round((r.tonnageKg || 1000) / 50) || 50,
-            unit: "Bags",
-            billedRate: "As recorded",
+            quantity: r.tonnageKg || 0,
+            unit: "kg",
+            billedRate: "-",
             tonnageKg: r.tonnageKg || 0,
             tonnage: r.tonnage || "-",
             batch: r.batch || "-",
             batchLocation: "Main Location",
             vehicleNo: "TN 64 W 6487 / SD",
-            rate: "As recorded",
-            amount: r.paymentAmt || "As recorded",
+            rate: "-",
+            amount: r.paymentAmt || "-",
             fromLocation: "Smt Mill",
             status: "Completed",
             billType: "OTHER GODOWN",

@@ -182,8 +182,8 @@ const sortFilterValues = (
     } else {
         sorted.sort((a, b) =>
             order === "asc"
-                ? String(a).localeCompare(String(b))
-                : String(b).localeCompare(String(a))
+                ? String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" })
+                : String(b).localeCompare(String(a), undefined, { numeric: true, sensitivity: "base" })
         );
     }
 

@@ -95,11 +95,10 @@ const PurchaseDelivery: React.FC = () => {
         "";
 
     const today = dayjs().format("YYYY-MM-DD");
-    const currentMonthStart = dayjs().startOf("month").format("YYYY-MM-DD");
 
     const initialFromDate = navFromDate && dayjs(navFromDate).isValid()
         ? dayjs(navFromDate).format("YYYY-MM-DD")
-        : currentMonthStart;
+        : today;
     const initialToDate = navToDate && dayjs(navToDate).isValid()
         ? dayjs(navToDate).format("YYYY-MM-DD")
         : today;
@@ -714,9 +713,6 @@ const PurchaseDelivery: React.FC = () => {
                 }
             };
             addKey((row as any).PIN_Id);
-            addKey(row.transId);
-            addKey((row as any).Trans_Id);
-            (row.allTransIds || []).forEach(addKey);
             (row.invoiceDetails || []).forEach((inv: any) => {
                 addKey(inv.PIN_Id);
                 addKey(inv.transId);
@@ -853,6 +849,7 @@ const PurchaseDelivery: React.FC = () => {
         const candidateTransIds = new Set<string>();
 
         paginatedData.forEach((row) => {
+            if (!row.purInvNo || row.purInvNo === "-") return;
             const inspect = (val: any) => {
                 if (val === undefined || val === null || val === "" || val === "-") return;
                 const str = String(val).trim();
@@ -862,9 +859,6 @@ const PurchaseDelivery: React.FC = () => {
             };
 
             inspect((row as any).PIN_Id);
-            inspect(row.transId);
-            inspect((row as any).Trans_Id);
-            (row.allTransIds || []).forEach(inspect);
             (row.invoiceDetails || []).forEach((inv: any) => {
                 inspect(inv.PIN_Id);
                 inspect(inv.transId);
@@ -908,9 +902,9 @@ const PurchaseDelivery: React.FC = () => {
     const handleResetFilters = () => {
         setSearchQuery("");
         setActiveStatusFilter("ALL");
-        setFromDate(currentMonthStart);
+        setFromDate(today);
         setToDate(today);
-        setTempFromDate(currentMonthStart);
+        setTempFromDate(today);
         setTempToDate(today);
         setPage(1);
     };
@@ -2030,13 +2024,14 @@ const PurchaseDelivery: React.FC = () => {
                                                     }}
                                                 >
                                                     {(() => {
-                                                        const lookupKeys = [
-                                                            (row as any).PIN_Id,
-                                                            row.transId,
-                                                            ...(row.allTransIds || []),
-                                                        ]
-                                                            .map((v) => (v !== undefined && v !== null ? String(v).trim() : ""))
-                                                            .filter(Boolean);
+                                                        const lookupKeys = row.purInvNo && row.purInvNo !== "-"
+                                                            ? [
+                                                                (row as any).PIN_Id,
+                                                                ...(row.invoiceDetails || []).flatMap((inv: any) => [inv.PIN_Id, inv.transId, inv.Trans_Id]),
+                                                            ]
+                                                                .map((v) => (v !== undefined && v !== null ? String(v).trim() : ""))
+                                                                .filter((v) => /^\d+$/.test(v) && Number(v) > 0)
+                                                            : [];
                                                         const livePayments = lookupKeys
                                                             .map((k) => onlinePaymentMap[k])
                                                             .find((arr) => Array.isArray(arr) && arr.length > 0);

@@ -2588,7 +2588,7 @@ const OverallItemwise: React.FC = () => {
                     .filter(Boolean)
             )
         );
-        return vals.sort((a, b) => a.localeCompare(b));
+        return vals.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     }, [activeHeader, itemData]);
 
     // When column filters are applied, auto-expand matching vouchers so items are immediately visible

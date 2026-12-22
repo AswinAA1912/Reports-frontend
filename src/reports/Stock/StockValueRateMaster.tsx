@@ -171,12 +171,12 @@ const StockValueRateMasterReport: React.FC = () => {
         return [...numFilteredAndSortedRows].sort((a, b) => {
             const brandA = a.POS_Brand_Name || "";
             const brandB = b.POS_Brand_Name || "";
-            const brandCompare = brandA.localeCompare(brandB);
+            const brandCompare = brandA.localeCompare(brandB, undefined, { numeric: true, sensitivity: "base" });
             if (brandCompare !== 0) return brandCompare;
 
             const nameA = a.Product_Name || "";
             const nameB = b.Product_Name || "";
-            return nameA.localeCompare(nameB);
+            return nameA.localeCompare(nameB, undefined, { numeric: true, sensitivity: "base" });
         });
     }, [numFilteredAndSortedRows, numSortConfig]);
 

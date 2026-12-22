@@ -121,7 +121,7 @@ const AccountingGrpPendingInvoiceReport: React.FC = () => {
     // Unique Group_Name values for the Group Names dropdown
     const uniqueDatasetGroupNames = useMemo(() => {
         const groups = new Set(rows.map((r) => r.Group_Name).filter(Boolean) as string[]);
-        return Array.from(groups).sort((a, b) => a.localeCompare(b));
+        return Array.from(groups).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     }, [rows]);
 
     // Unique account names list (filtered by selected Group_Name values when With Group is active)
@@ -131,7 +131,7 @@ const AccountingGrpPendingInvoiceReport: React.FC = () => {
             source = source.filter((r) => r.Group_Name && filters.GroupNames.includes(r.Group_Name));
         }
         const names = new Set(source.map((r) => r.Account_name).filter(Boolean));
-        return Array.from(names).sort((a, b) => a.localeCompare(b));
+        return Array.from(names).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     }, [rows, filters.GroupMode, filters.GroupNames]);
 
     // Map debit/credit and apply Group_Name + Account Name header filters
@@ -220,7 +220,7 @@ const AccountingGrpPendingInvoiceReport: React.FC = () => {
             });
         });
 
-        groups.sort((a, b) => a.groupName.localeCompare(b.groupName));
+        groups.sort((a, b) => a.groupName.localeCompare(b.groupName, undefined, { numeric: true, sensitivity: "base" }));
         return groups;
     }, [finalData]);
 
@@ -394,7 +394,7 @@ const AccountingGrpPendingInvoiceReport: React.FC = () => {
             groups.push({ groupName, items, subtotalDebit, subtotalCredit });
         });
 
-        groups.sort((a, b) => a.groupName.localeCompare(b.groupName));
+        groups.sort((a, b) => a.groupName.localeCompare(b.groupName, undefined, { numeric: true, sensitivity: "base" }));
         return groups;
     };
 

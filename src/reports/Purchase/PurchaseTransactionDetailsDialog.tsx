@@ -236,18 +236,19 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
         return null;
     };
 
-    // Helper to resolve Trans_Id / PIN_Id from any invoice row or current item
+    // Helper to resolve Purchase Invoice PIN_Id from any invoice row or current item
+    // Never fall back to item.transId/Trans_Id directly because those can hold PO_Id or Trip_Id when no invoice exists
     const resolveInvoiceTransId = (inv?: any): string | null => {
         if (!inv && !item) return null;
         const candidates = [
             inv?.PIN_Id,
-            inv?.Trans_Id,
-            inv?.transId,
             inv?.pinId,
             inv?.POI_St_Id,
+            inv && inv !== item ? inv?.Trans_Id : undefined,
+            inv && inv !== item ? inv?.transId : undefined,
             (item as any)?.PIN_Id,
-            (item as any)?.Trans_Id,
-            (item as any)?.transId,
+            item?.invoiceDetails?.[0]?.PIN_Id,
+            item?.invoiceDetails?.[0]?.transId,
         ];
         for (const c of candidates) {
             if (c === undefined || c === null || c === "" || c === "-") continue;
@@ -439,9 +440,6 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
         };
 
         inspectCandidate((item as any).PIN_Id);
-        inspectCandidate((item as any).Trans_Id);
-        inspectCandidate(item.transId);
-        ((item as any).allTransIds || []).forEach(inspectCandidate);
         (item.invoiceDetails || []).forEach((inv: any) => {
             inspectCandidate(inv.PIN_Id);
             inspectCandidate(inv.Trans_Id);
@@ -449,9 +447,11 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
         });
         (siblingRows || []).forEach((sib: any) => {
             inspectCandidate(sib.PIN_Id);
-            inspectCandidate(sib.Trans_Id);
-            inspectCandidate(sib.transId);
-            (sib.allTransIds || []).forEach(inspectCandidate);
+            (sib.invoiceDetails || []).forEach((inv: any) => {
+                inspectCandidate(inv.PIN_Id);
+                inspectCandidate(inv.Trans_Id);
+                inspectCandidate(inv.transId);
+            });
         });
 
         const unCachedIds = Array.from(transIdsToFetch).filter((tId) => !purchaseInvoiceMap[tId]);
@@ -512,9 +512,6 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
         };
 
         inspectCandidate((item as any).PIN_Id);
-        inspectCandidate((item as any).Trans_Id);
-        inspectCandidate(item.transId);
-        ((item as any).allTransIds || []).forEach(inspectCandidate);
         (item.invoiceDetails || []).forEach((inv: any) => {
             inspectCandidate(inv.PIN_Id);
             inspectCandidate(inv.Trans_Id);
@@ -522,9 +519,11 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
         });
         (siblingRows || []).forEach((sib: any) => {
             inspectCandidate(sib.PIN_Id);
-            inspectCandidate(sib.Trans_Id);
-            inspectCandidate(sib.transId);
-            (sib.allTransIds || []).forEach(inspectCandidate);
+            (sib.invoiceDetails || []).forEach((inv: any) => {
+                inspectCandidate(inv.PIN_Id);
+                inspectCandidate(inv.Trans_Id);
+                inspectCandidate(inv.transId);
+            });
         });
 
         const unCachedIds = Array.from(pinIdsToFetch).filter((id) => !purchasePaymentMap[id]);
@@ -562,6 +561,85 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             isMounted = false;
         };
     }, [open, item, siblingRows, purchasePaymentMap]);
+
+    // Prefetch ReportingOnlinePaymentList / ReportingOnlineJournalList for all payment rows so Pur Party name & Created_By populate in the Payment Details preview
+    useEffect(() => {
+        let isMounted = true;
+        if (!open || !item) return;
+
+        const rowTransId = resolveInvoiceTransId(item);
+        const livePaymentList = rowTransId ? purchasePaymentMap[rowTransId] : undefined;
+        if (!livePaymentList || livePaymentList.length === 0) return;
+
+        const paymentIdsToFetch: string[] = [];
+        const journalIdsToFetch: string[] = [];
+
+        livePaymentList.forEach((p) => {
+            const pTransId = p?.Trans_Id !== undefined && p?.Trans_Id !== null ? String(p.Trans_Id).trim() : "";
+            if (!pTransId || !/^\d+$/.test(pTransId) || Number(pTransId) <= 0) return;
+            const isJournal = String(p.Particulars || "").toUpperCase().includes("JOURNAL");
+            if (isJournal) {
+                if (!journalDetailsMap[pTransId] && !journalIdsToFetch.includes(pTransId)) {
+                    journalIdsToFetch.push(pTransId);
+                }
+            } else {
+                if (!paymentDetailsMap[pTransId] && !paymentIdsToFetch.includes(pTransId)) {
+                    paymentIdsToFetch.push(pTransId);
+                }
+            }
+        });
+
+        if (paymentIdsToFetch.length === 0 && journalIdsToFetch.length === 0) return;
+
+        Promise.allSettled([
+            ...paymentIdsToFetch.map((tId) =>
+                PurchasePaymentOnlineService.getPaymentDetails(tId).then((res) => ({
+                    kind: "payment" as const,
+                    transId: tId,
+                    data: res.data?.data,
+                }))
+            ),
+            ...journalIdsToFetch.map((tId) =>
+                PurchasePaymentOnlineService.getJournalDetails(tId).then((res) => ({
+                    kind: "journal" as const,
+                    transId: tId,
+                    data: res.data?.data,
+                }))
+            ),
+        ]).then((results) => {
+            if (!isMounted) return;
+            const nextPayMap: Record<string, PaymentDetailsResponseData> = {};
+            const nextJourMap: Record<string, JournalDetailsResponseData> = {};
+            results.forEach((r) => {
+                if (r.status === "fulfilled" && r.value.data) {
+                    if (r.value.kind === "payment") {
+                        nextPayMap[r.value.transId] = {
+                            headerData: Array.isArray(r.value.data.headerData) ? r.value.data.headerData : [],
+                            referenceData: Array.isArray(r.value.data.referenceData) ? r.value.data.referenceData : [],
+                            staffDetails: Array.isArray(r.value.data.staffDetails) ? r.value.data.staffDetails : [],
+                        };
+                    } else {
+                        nextJourMap[r.value.transId] = {
+                            headerData: Array.isArray(r.value.data.headerData) ? r.value.data.headerData : [],
+                            lineData: Array.isArray(r.value.data.lineData) ? r.value.data.lineData : [],
+                            referenceData: Array.isArray(r.value.data.referenceData) ? r.value.data.referenceData : [],
+                            staffDetails: Array.isArray(r.value.data.staffDetails) ? r.value.data.staffDetails : [],
+                        };
+                    }
+                }
+            });
+            if (Object.keys(nextPayMap).length > 0) {
+                setPaymentDetailsMap((prev) => ({ ...prev, ...nextPayMap }));
+            }
+            if (Object.keys(nextJourMap).length > 0) {
+                setJournalDetailsMap((prev) => ({ ...prev, ...nextJourMap }));
+            }
+        });
+
+        return () => {
+            isMounted = false;
+        };
+    }, [open, item, purchasePaymentMap, paymentDetailsMap, journalDetailsMap]);
 
     // Fetch live Payment Details or Journal Details when a Payment row is selected
     useEffect(() => {
@@ -693,9 +771,9 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                     itemName: rawName,
                     orderedQty: sib.tonnageKg || 0,
                     tonnage: sib.tonnage || (sib.tonnageKg ? formatKgQuantity(sib.tonnageKg) : "-"),
-                    rate: (sib as any).rate || "As recorded",
-                    amount: sib.paymentAmt || "As recorded",
-                    unit: (sib as any).unit || "Bags",
+                    rate: (sib as any).rate && (sib as any).rate !== "As recorded" ? (sib as any).rate : "-",
+                    amount: sib.paymentAmt && sib.paymentAmt !== "As recorded" ? sib.paymentAmt : "-",
+                    unit: (sib as any).unit || "kg",
                     discount: (sib as any).discount || "-",
                     qualityCondition: "Standard",
                 });
@@ -713,21 +791,23 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             const rawName = it.itemName || it.item_name || "Item";
             const k = getNormKey(rawName);
             if (!k) return;
+            const cleanRate = it.rate && it.rate !== "As recorded" ? it.rate : "-";
+            const cleanAmount = it.amount && it.amount !== "As recorded" ? it.amount : "-";
             if (!itemMap.has(k)) {
                 itemMap.set(k, {
                     itemName: rawName,
                     orderedQty: it.orderedQty || it.orderedTons || 0,
                     tonnage: it.tonnage || (it.orderedQty ? formatKgQuantity(it.orderedQty) : "-"),
-                    rate: it.rate || "As recorded",
-                    amount: it.amount || "As recorded",
-                    unit: it.unit || "Bags",
+                    rate: cleanRate,
+                    amount: cleanAmount,
+                    unit: it.unit || "kg",
                     discount: it.discount || "-",
                     qualityCondition: it.qualityCondition || "Standard",
                 });
             } else {
                 const ex = itemMap.get(k);
-                if (it.rate && it.rate !== "As recorded" && ex.rate === "As recorded") ex.rate = it.rate;
-                if (it.amount && it.amount !== "As recorded" && (ex.amount === "As recorded" || !ex.amount)) ex.amount = it.amount;
+                if (cleanRate !== "-" && (ex.rate === "-" || ex.rate === "As recorded")) ex.rate = cleanRate;
+                if (cleanAmount !== "-" && (ex.amount === "-" || ex.amount === "As recorded" || !ex.amount)) ex.amount = cleanAmount;
                 if (it.qualityCondition && it.qualityCondition !== "Standard") ex.qualityCondition = it.qualityCondition;
             }
         });
@@ -738,29 +818,31 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             const k = getNormKey(rawName);
             if (!k) return;
 
-            const extraQty = extra.Bill_Qty || 0;
-            const extraRate = extra.Rate || "As recorded";
-            const extraAmt = extra.Amount || 0;
-            const extraUnit = extra.Bag || "Bags";
+            const extraQty = Number(extra.Bill_Qty ?? extra.Total_Qty ?? 0);
+            const rawExtraRate = Number(extra.Rate ?? extra.Item_Rate ?? extra.Taxable_Rate ?? 0);
+            const extraRate = rawExtraRate > 0 ? rawExtraRate : "-";
+            const rawExtraAmt = Number(extra.Amount ?? extra.Final_Amo ?? extra.Taxable_Amount ?? 0);
+            const extraAmt = rawExtraAmt > 0 ? rawExtraAmt : (extraQty > 0 && rawExtraRate > 0 ? extraQty * rawExtraRate : "-");
+            const extraUnit = extra.Bag || "kg";
             const extraDiscount = extra.Discount || "-";
             const extraQuality = extra.Grade_Item_Group || "Standard";
 
             if (itemMap.has(k)) {
                 const ex = itemMap.get(k);
-                if (extraRate && extraRate !== "As recorded") ex.rate = extraRate;
-                if (extraAmt) ex.amount = extraAmt;
-                if (extraQty) {
+                if (extraRate !== "-") ex.rate = extraRate;
+                if (extraAmt !== "-") ex.amount = extraAmt;
+                if (extraQty > 0) {
                     ex.orderedQty = extraQty;
                     ex.tonnage = formatKgQuantity(extraQty);
                 }
                 if (extraQuality && extraQuality !== "Standard") ex.qualityCondition = extraQuality;
                 if (extraDiscount && extraDiscount !== "-") ex.discount = extraDiscount;
-                if (extraUnit && extraUnit !== "Bags") ex.unit = extraUnit;
+                if (extraUnit && extraUnit !== "kg") ex.unit = extraUnit;
             } else {
                 itemMap.set(k, {
                     itemName: rawName,
                     orderedQty: extraQty,
-                    tonnage: extraQty ? formatKgQuantity(extraQty) : "-",
+                    tonnage: extraQty > 0 ? formatKgQuantity(extraQty) : "-",
                     rate: extraRate,
                     amount: extraAmt,
                     unit: extraUnit,
@@ -852,7 +934,27 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                     narr: effectiveNarr,
                     stockItem,
                     stockGroup,
-                    qty: inw.quantity ? `${inw.quantity} ${inw.unit || "Bags"}` : (rowTonnageKg ? formatKgQuantity(rowTonnageKg) : "-"),
+                    qty: (() => {
+                        const liveQty = Number(
+                            liveFirstDetail?.Act_Qty ??
+                            liveFirstDetail?.Bill_Qty ??
+                            liveFirstDetail?.Qty ??
+                            liveFirstDetail?.QTY ??
+                            liveFirstDetail?.KGS ??
+                            0
+                        );
+                        if (liveQty > 0) {
+                            const liveUnit = liveFirstDetail?.Units || liveFirstDetail?.Unit || "kg";
+                            return `${liveQty.toLocaleString("en-IN")} ${liveUnit}`;
+                        }
+                        if (rowTonnageKg > 0) {
+                            return formatKgQuantity(rowTonnageKg);
+                        }
+                        if (inw.quantity && inw.unit && inw.unit !== "Bags") {
+                            return `${Number(inw.quantity).toLocaleString("en-IN")} ${inw.unit}`;
+                        }
+                        return "-";
+                    })(),
                     batch: inw.batch || inw.batchNo || item.batch || "-",
                     rate: inw.rate !== undefined && inw.rate !== "As recorded" ? (typeof inw.rate === "number" ? formatCurrency(inw.rate) : inw.rate) : (inw.billedRate && inw.billedRate !== "As recorded" ? inw.billedRate : "-"),
                     amount: inw.amount !== undefined && inw.amount !== "As recorded" ? formatCurrency(inw.amount) : (inw.paymentAmt ? formatCurrency(inw.paymentAmt) : (item.paymentAmt ? formatCurrency(item.paymentAmt) : "-")),
@@ -1038,21 +1140,47 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                 const cr = Number(p.Cr_Amount) || 0;
                 const effectiveAmt = dr > 0 ? dr : (cr > 0 ? cr : 0);
 
+                const pTransId = p.Trans_Id !== undefined && p.Trans_Id !== null ? String(p.Trans_Id).trim() : "";
+                const payDetail = !isJournal && pTransId ? paymentDetailsMap[pTransId] : undefined;
+                const payHeader = payDetail?.headerData?.[0];
+                const payRef = payDetail?.referenceData?.[0];
+
+                const jourDetail = isJournal && pTransId ? journalDetailsMap[pTransId] : undefined;
+                const jourHeader = jourDetail?.headerData?.[0];
+                const jourPartyLine = jourDetail?.lineData?.find((l) => l.isSundryParty === 1) || jourDetail?.lineData?.[0];
+                const jourRef = jourDetail?.referenceData?.[0];
+
+                const resolvedPartyName = isJournal
+                    ? (jourPartyLine?.AccountGet || jourRef?.Account_name || (retailerName !== "-" ? retailerName : (item as any).retailerName) || "-")
+                    : (payHeader?.debit_ledger_name || payRef?.Account_name || payHeader?.credit_ledger_name || (retailerName !== "-" ? retailerName : (item as any).retailerName) || "-");
+
+                const resolvedCreatedBy = isJournal
+                    ? (jourHeader?.Created_By || "-")
+                    : (payHeader?.Created_By || "-");
+
+                const resolvedVouType = isJournal
+                    ? (jourHeader?.voucher_name || "ON_Journal SM")
+                    : (payHeader?.voucher_name || "ON_Payment SM");
+
+                const resolvedNarration = isJournal
+                    ? (jourHeader?.Narration || `${p.Particulars || "JOURNAL"} against invoice ${p.Invoice_no}`)
+                    : (payHeader?.remarks || `${p.Particulars || "PAYMENT"} against invoice ${p.Invoice_no}`);
+
                 return {
                     sNo: idx + 1,
                     Trans_Id: p.Trans_Id,
                     PIN_Id: p.PIN_Id,
                     entryDate: formatDisplayDate(p.Trans_Date || item.orderDate || loadingDate),
-                    vouType: isJournal ? "ON_Journal SM" : "ON_Payment SM",
+                    vouType: resolvedVouType,
                     vouNo: p.Invoice_no,
-                    purPartyName: retailerName || (item as any).retailerName || "-",
+                    purPartyName: resolvedPartyName,
                     totalInvoiceAmount: formatCurrency(effectiveAmt),
                     paidAmt: formatCurrency(effectiveAmt),
                     balanceInvAmt: "₹ 0.00",
-                    staffInvolved: ownerName || "ADMIN",
+                    staffInvolved: resolvedCreatedBy,
                     debitAmt: dr,
                     creditAmt: cr,
-                    narration: `${p.Particulars || "PAYMENT"} against invoice ${p.Invoice_no}`,
+                    narration: resolvedNarration,
                     Particulars: p.Particulars || (isJournal ? "JOURNAL" : "PAYMENT"),
                 };
             });
@@ -1436,7 +1564,7 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                     it.itemName || it.item_name || "-",
                     tons,
                     kg,
-                    it.rate || "As recorded",
+                    it.rate && it.rate !== "As recorded" && it.rate !== "-" ? formatCurrency(it.rate) : "-",
                     it.discount || "-",
                     it.qualityCondition || "Standard",
                 ];
@@ -1989,10 +2117,10 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                                                         {poKg}
                                                     </TableCell>
                                                     <TableCell align="right" sx={{ fontSize: "0.76rem", fontWeight: 600, color: "#334155", py: 0.4, whiteSpace: "nowrap" }}>
-                                                        {poIt.rate !== undefined && poIt.rate !== "As recorded" ? (typeof poIt.rate === "number" ? `₹ ${poIt.rate}` : poIt.rate) : "As recorded"}
+                                                        {poIt.rate !== undefined && poIt.rate !== null && poIt.rate !== "" && poIt.rate !== "-" && poIt.rate !== "As recorded" ? formatCurrency(poIt.rate) : "-"}
                                                     </TableCell>
                                                     <TableCell align="right" sx={{ fontSize: "0.76rem", fontWeight: 700, color: "#15803d", py: 0.4, whiteSpace: "nowrap" }}>
-                                                        {poIt.amount !== undefined && poIt.amount !== "As recorded" ? formatCurrency(poIt.amount) : "As recorded"}
+                                                        {poIt.amount !== undefined && poIt.amount !== null && poIt.amount !== "" && poIt.amount !== "-" && poIt.amount !== "As recorded" ? formatCurrency(poIt.amount) : "-"}
                                                     </TableCell>
                                                     <TableCell align="center" sx={{ fontSize: "0.74rem", color: "#64748b", py: 0.4, whiteSpace: "nowrap" }}>
                                                         {poIt.discount || "-"}

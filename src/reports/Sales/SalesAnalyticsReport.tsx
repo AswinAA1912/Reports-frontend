@@ -939,7 +939,7 @@ const SalesReport: React.FC = () => {
                     .filter(v => v !== null && v !== undefined && v !== "")
                     .map(v => String(v).trim())
             )
-        ).sort((a, b) => a.localeCompare(b));
+        ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     }, [activeHeader, adjustedRows, filters.columnFilters, stockFilter]);
 
     const groupableColumns = useMemo(() => {

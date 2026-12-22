@@ -408,7 +408,7 @@ export const buildConversionReportData = (
     const tonnageSummary: ConversionTonnageRow[] = Array.from(
         categoryMap.entries()
     )
-        .sort(([a], [b]) => a.localeCompare(b))
+        .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))
         .map(([category, vals]) => ({
             category,
             input: vals.input === 0 && vals.output === 0 ? "-" : vals.input,
@@ -470,7 +470,7 @@ export const buildConversionReportData = (
     return {
         abstractData,
         expandedRows,
-        voucherOptions: ["All", ...Array.from(voucherSet).sort((a, b) => a.localeCompare(b))],
+        voucherOptions: ["All", ...Array.from(voucherSet).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))],
     };
 };
 

@@ -325,11 +325,11 @@ const InwardActivity: React.FC = () => {
       const dir = sortConfig.direction === "asc" ? 1 : -1;
       rows.sort((a, b) => {
         if (k === "Arrival_Date") {
-          return String(a.rawDate || "").localeCompare(String(b.rawDate || "")) * dir;
+          return String(a.rawDate || "").localeCompare(String(b.rawDate || ""), undefined, { numeric: true, sensitivity: "base" }) * dir;
         }
         const valA = String(a[k] ?? "").toLowerCase();
         const valB = String(b[k] ?? "").toLowerCase();
-        return valA.localeCompare(valB) * dir;
+        return valA.localeCompare(valB, undefined, { numeric: true, sensitivity: "base" }) * dir;
       });
     }
     return rows;
@@ -608,7 +608,7 @@ const InwardActivity: React.FC = () => {
       }
       set.add(val);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
   }, [rawRows, activeHeader]);
 
   /* ================= CELL RENDERER ================= */

@@ -321,27 +321,78 @@ const RateMasterAdminReport: React.FC = () => {
                 }
 
                 if (dbConfig && typeof dbConfig === "object") {
-                    if (dbConfig.aggregationMode) setAggregationMode(dbConfig.aggregationMode);
-                    if (dbConfig.columnFilters) setColumnFilters(dbConfig.columnFilters);
-                    if (dbConfig.rangeFilter) setNumRangeFilter(dbConfig.rangeFilter);
-                    if (dbConfig.zeroFilter) setZeroFilter(dbConfig.zeroFilter);
+                    setAggregationMode(
+                        dbConfig.aggregationMode && typeof dbConfig.aggregationMode === "object"
+                            ? dbConfig.aggregationMode
+                            : {}
+                    );
+
+                    const cleanColFilters: Record<string, string[] | undefined> = {};
+                    if (dbConfig.columnFilters && typeof dbConfig.columnFilters === "object") {
+                        Object.entries(dbConfig.columnFilters).forEach(([k, v]) => {
+                            if (Array.isArray(v) && v.length > 0) {
+                                cleanColFilters[k] = v;
+                            }
+                        });
+                    }
+                    setColumnFilters(cleanColFilters);
+
+                    const cleanRangeFilter: Record<string, [number, number]> = {};
+                    if (dbConfig.rangeFilter && typeof dbConfig.rangeFilter === "object") {
+                        Object.entries(dbConfig.rangeFilter).forEach(([k, v]) => {
+                            if (Array.isArray(v) && v.length === 2 && !isNaN(Number(v[0])) && !isNaN(Number(v[1]))) {
+                                cleanRangeFilter[k] = [Number(v[0]), Number(v[1])];
+                            }
+                        });
+                    }
+                    setNumRangeFilter(cleanRangeFilter);
+
+                    if (dbConfig.zeroFilter) {
+                        setZeroFilter(dbConfig.zeroFilter);
+                        setTempZeroFilter(dbConfig.zeroFilter);
+                    }
                 } else {
                     const localAgg = localStorage.getItem(`template_aggMode_${templateId}`);
                     if (localAgg) {
-                        try { setAggregationMode(JSON.parse(localAgg)); } catch (e) { /* ignore */ }
+                        try { setAggregationMode(JSON.parse(localAgg)); } catch (e) { setAggregationMode({}); }
+                    } else {
+                        setAggregationMode({});
                     }
                     const localCol = localStorage.getItem(`template_colFilters_${templateId}`);
                     if (localCol) {
-                        try { setColumnFilters(JSON.parse(localCol)); } catch (e) { /* ignore */ }
+                        try {
+                            const parsed = JSON.parse(localCol);
+                            const cleanColFilters: Record<string, string[] | undefined> = {};
+                            if (parsed && typeof parsed === "object") {
+                                Object.entries(parsed).forEach(([k, v]) => {
+                                    if (Array.isArray(v) && v.length > 0) {
+                                        cleanColFilters[k] = v as string[];
+                                    }
+                                });
+                            }
+                            setColumnFilters(cleanColFilters);
+                        } catch (e) { setColumnFilters({}); }
+                    } else {
+                        setColumnFilters({});
+                    }
+                    const localRange = localStorage.getItem(`template_rangeFilter_${templateId}`);
+                    if (localRange) {
+                        try { setNumRangeFilter(JSON.parse(localRange)); } catch (e) { setNumRangeFilter({}); }
+                    } else {
+                        setNumRangeFilter({});
                     }
                 }
 
                 if (templateCols.length > 0) {
                     const loadedCols = ALL_COLUMNS_METADATA.map((col, index) => {
-                        const tc = templateCols.find((x: any) => x.key === col.key);
+                        const tc = templateCols.find(
+                            (x: any) =>
+                                String(x.key || x.Field_Name || "").toLowerCase() ===
+                                col.key.toLowerCase()
+                        );
                         return {
                             ...col,
-                            enabled: tc ? Boolean(tc.enabled) : false,
+                            enabled: tc ? (tc.enabled === true || Number(tc.enabled) === 1) : false,
                             order: tc?.order !== undefined ? Number(tc.order) : index,
                             groupBy: tc?.groupBy !== undefined ? Number(tc.groupBy) : 0,
                         };
@@ -356,7 +407,11 @@ const RateMasterAdminReport: React.FC = () => {
                         .map(c => c.key);
 
                     setGrouping(groupCols);
+                    setPendingGrouping(groupCols);
+                    setExpandedKeys([]);
                 }
+
+                setPage(1);
 
                 setSelectedTemplateId(templateId);
                 if (settings.Report_Name) {
@@ -520,7 +575,7 @@ const RateMasterAdminReport: React.FC = () => {
         return radioFilteredRows.filter(row => {
             // Text Header filters
             for (const [key, filterVals] of Object.entries(columnFilters)) {
-                if (filterVals !== undefined) {
+                if (Array.isArray(filterVals) && filterVals.length > 0) {
                     const val = String(row[key] ?? "");
                     if (!filterVals.includes(val)) {
                         return false;
@@ -570,8 +625,8 @@ const RateMasterAdminReport: React.FC = () => {
             const valB = String(b[key] ?? "");
 
             return direction === "asc"
-                ? valA.localeCompare(valB)
-                : valB.localeCompare(valA);
+                ? valA.localeCompare(valB, undefined, { numeric: true, sensitivity: "base" })
+                : valB.localeCompare(valA, undefined, { numeric: true, sensitivity: "base" });
         });
     }, [numFilteredAndSortedRows, sortConfig, numSortConfig]);
 
@@ -625,8 +680,8 @@ const RateMasterAdminReport: React.FC = () => {
                     }
 
                     return sortOrder === "asc"
-                        ? String(aVal).localeCompare(String(bVal))
-                        : String(bVal).localeCompare(String(aVal));
+                        ? String(aVal).localeCompare(String(bVal), undefined, { numeric: true, sensitivity: "base" })
+                        : String(bVal).localeCompare(String(aVal), undefined, { numeric: true, sensitivity: "base" });
                 });
             }
 

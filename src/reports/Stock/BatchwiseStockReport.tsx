@@ -261,13 +261,13 @@ const BatchwiseStockReport: React.FC = () => {
     /* ================= OPTIONS FOR HEADER FILTERS ================= */
     const itemNameOptions = useMemo(() => {
         const unique = Array.from(new Set(processedRows.map((r) => r.itemName))).filter(Boolean);
-        unique.sort((a, b) => a.localeCompare(b));
+        unique.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
         return unique;
     }, [processedRows]);
 
     const batchOptions = useMemo(() => {
         const unique = Array.from(new Set(processedRows.map((r) => r.batch))).filter(Boolean);
-        unique.sort((a, b) => a.localeCompare(b));
+        unique.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
         return unique;
     }, [processedRows]);
 

@@ -511,7 +511,7 @@ const TurnoverRatioReport: React.FC = () => {
                     });
                     return groupObj;
                 })
-                .sort((a, b) => a.groupValue.localeCompare(b.groupValue));
+                .sort((a, b) => a.groupValue.localeCompare(b.groupValue, undefined, { numeric: true, sensitivity: "base" }));
         };
 
         return buildNodes(filteredAndSortedData, 0, "");
@@ -567,7 +567,7 @@ const TurnoverRatioReport: React.FC = () => {
         if (!activeHeader) return [];
         const set = new Set<string>();
         computedRows.forEach((r) => set.add(String((r as any)[activeHeader] ?? "")));
-        return Array.from(set).sort((a, b) => a.localeCompare(b));
+        return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     }, [computedRows, activeHeader]);
 
     /* ================= TEMPLATE HANDLERS ================= */

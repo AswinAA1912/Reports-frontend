@@ -649,7 +649,7 @@ const TripwiseReport: React.FC = () => {
         return [
             { label: "All Godown", value: "" },
             ...Array.from(merged)
-                .sort((a, b) => a.localeCompare(b))
+                .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))
                 .map((name) => ({ label: name, value: name })),
         ];
     }, [godownMasterNames, godownOptions]);
@@ -736,7 +736,7 @@ const TripwiseReport: React.FC = () => {
                 set.add(val);
             }
         });
-        return Array.from(set).sort((a, b) => a.localeCompare(b));
+        return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     }, [expandedRows, activeHeaderKey]);
 
     const handleOpenHeaderFilter = (

@@ -233,7 +233,7 @@ export const flattenOutstandingGroups = (
                 if (a.days !== b.days) {
                     return a.days - b.days;
                 }
-                return (a.Account_name || "").localeCompare(b.Account_name || "");
+                return (a.Account_name || "").localeCompare(b.Account_name || "", undefined, { numeric: true, sensitivity: "base" });
             });
 
             sortedItems.forEach((item) => {
@@ -321,7 +321,7 @@ const OutstandingManagementReport: React.FC = () => {
         processedData.forEach((row) => {
             if (row.Account_name) setNames.add(row.Account_name);
         });
-        return Array.from(setNames).sort((a, b) => a.localeCompare(b));
+        return Array.from(setNames).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     }, [processedData]);
 
     // Filter by selected Account Names

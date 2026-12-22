@@ -647,8 +647,8 @@ const StockDifferenceReport: React.FC = () => {
             const valB = String(b[key] ?? "");
 
             return direction === "asc"
-                ? valA.localeCompare(valB)
-                : valB.localeCompare(valA);
+                ? valA.localeCompare(valB, undefined, { numeric: true, sensitivity: "base" })
+                : valB.localeCompare(valA, undefined, { numeric: true, sensitivity: "base" });
         });
     }, [numFilteredAndSortedRows, sortConfig, numSortConfig]);
 

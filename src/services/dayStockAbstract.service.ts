@@ -317,7 +317,7 @@ export function mergeGodownSummaryDatasets(apiResponseData: any): StockAbstractD
     });
 
     const result = Array.from(combinedMap.values()).filter(g => g.godown_name);
-    result.sort((a, b) => a.godown_name.localeCompare(b.godown_name));
+    result.sort((a, b) => a.godown_name.localeCompare(b.godown_name, undefined, { numeric: true, sensitivity: "base" }));
     return result;
 }
 

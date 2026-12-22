@@ -1346,7 +1346,7 @@ const OverallStaffReport: React.FC = () => {
                 if (n) names.add(n);
             });
         });
-        return Array.from(names).sort((a, b) => a.localeCompare(b));
+        return Array.from(names).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
     }, [involvedStaff, staffData]);
 
     // Toggles expanded voucher state & fetches group employees dynamically

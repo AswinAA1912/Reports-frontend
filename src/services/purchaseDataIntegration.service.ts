@@ -1164,13 +1164,9 @@ export const buildPurchaseItemPaymentDataset = (
 
                 // 1. Check all arrived invoices
                 arrivedInvoices.forEach((inv) => {
-                    const invK = cleanStr(inv.invoiceNo).toLowerCase();
-                    const p = invK ? (
-                        paymentsMap.get(invK) ||
-                        paymentsMap.get(invK.replace(/^0+/, "")) ||
-                        paymentsMap.get(invK.replace(/^mia\//, "ps/")) ||
-                        paymentsMap.get(invK.replace(/^[a-z]+\//, ""))
-                    ) : undefined;
+                    const invRaw = cleanStr(inv.invoiceNo);
+                    const invK = invRaw && !/^(mia|gi|gia|oa|pa|cr|o\.mi)\//i.test(invRaw) ? invRaw.toLowerCase() : "";
+                    const p = invK ? paymentsMap.get(invK) : undefined;
                     if (p) {
                         hasMatchedPayment = true;
                         matchedCredit += parseNum(p.Credit_Amt);
@@ -1500,38 +1496,30 @@ export const buildPurchaseDeliveryDataset = (
                         }
 
                         const invNo = cleanStr(inv.invoiceNo);
-                        if (invNo && invNo !== "-" && !invoiceNos.includes(invNo)) {
+                        const isRealPurInv = Boolean(invNo && invNo !== "-" && !inwardJous.includes(invNo) && !/^(mia|gi|gia|oa|pa|cr|o\.mi)\//i.test(invNo));
+                        if (isRealPurInv && !invoiceNos.includes(invNo)) {
                             invoiceNos.push(invNo);
                         }
 
-                        const invKey = invNo.toLowerCase();
-                        const pMatch = paymentsMap ? (
-                            paymentsMap.get(invKey) ||
-                            paymentsMap.get(invKey.replace(/^mia\//, "ps/")) ||
-                            paymentsMap.get(invKey.replace(/^[a-z]+\//, "")) ||
-                            (order.purOrderNo ? paymentsMap.get(order.purOrderNo.toLowerCase()) : undefined)
-                        ) : undefined;
+                        const invKey = isRealPurInv ? invNo.toLowerCase() : "";
+                        const pMatch = paymentsMap && invKey ? paymentsMap.get(invKey) : undefined;
 
                         const effectivePaid = inv.paidAmount > 0
                             ? inv.paidAmount
-                            : (pMatch && pMatch.Debit_Amt > 0 ? pMatch.Debit_Amt : (order.paidAmount > 0 ? order.paidAmount : 0));
+                            : (pMatch && pMatch.Debit_Amt > 0 ? pMatch.Debit_Amt : 0);
                         totalPaidAmt += parseNum(effectivePaid);
 
-                        // Map actual purchase invoice (PS/...) from payment match or prefix conversion
+                        // Only record actual purchase invoice (PS/...) from real invoice or payment match
                         let resolvedPurInv = pMatch?.invoice_no ? cleanStr(pMatch.invoice_no) : "";
-                        if (!resolvedPurInv || resolvedPurInv === "-") {
-                            if (/^ps\//i.test(invNo)) resolvedPurInv = invNo;
-                            else if (/^mia\//i.test(invNo)) resolvedPurInv = invNo.replace(/^mia\//i, "PS/");
-                            else if (/^gi\//i.test(invNo)) resolvedPurInv = invNo.replace(/^gi\//i, "PS/");
-                            else if (/^oa\//i.test(invNo)) resolvedPurInv = invNo.replace(/^oa\//i, "CR/");
-                            else if (!/^(cr|pa)\//i.test(invNo)) resolvedPurInv = invNo;
+                        if ((!resolvedPurInv || resolvedPurInv === "-") && isRealPurInv) {
+                            resolvedPurInv = invNo;
                         }
                         if (resolvedPurInv && resolvedPurInv !== "-" && !inwardJous.includes(resolvedPurInv) && !purInvoiceList.includes(resolvedPurInv)) {
                             purInvoiceList.push(resolvedPurInv);
                         }
 
                         const pNo = cleanStr((inv as any).paymentNo || pMatch?.invoice_no || "");
-                        if (pNo && pNo !== "-" && !paymentNos.includes(pNo)) {
+                        if (pNo && pNo !== "-" && isRealPurInv && !paymentNos.includes(pNo)) {
                             paymentNos.push(pNo);
                         }
 
@@ -1838,12 +1826,13 @@ export const buildPurchaseDeliveryDataset = (
         }
     }
 
-    // Build a direct lookup map of tripRows by Trip_Id for exact mapping
-    const tripRowsByTripId = new Map<string, PurchaseOrderTripItem>();
+    // Build a direct lookup map of tripRows by Trip_Id + Product_Id for exact product-level mapping
+    const tripRowsByTripAndProd = new Map<string, PurchaseOrderTripItem>();
     (tripRows || []).forEach((t) => {
         const tid = cleanStr(t.Trip_Id);
-        if (tid && !tripRowsByTripId.has(tid)) {
-            tripRowsByTripId.set(tid, t);
+        const pid = cleanStr(t.Product_Id);
+        if (tid && pid && !tripRowsByTripAndProd.has(`${tid}_${pid}`)) {
+            tripRowsByTripAndProd.set(`${tid}_${pid}`, t);
         }
     });
 
@@ -1857,11 +1846,25 @@ export const buildPurchaseDeliveryDataset = (
             return;
         }
 
-        // Direct lookup by Trip_Id (e.g. "23599") in purchaseOrderTripItemDetails
-        const matchedTrip = (arrTripId && tripRowsByTripId.get(arrTripId)) || (tripRows || []).find((t) =>
-            (arrTripId && cleanStr(t.Trip_Id) === arrTripId) ||
-            (arr.Product_Id && t.Product_Id && cleanStr(arr.Product_Id) === cleanStr(t.Product_Id) && cleanStr(arr.Batch_No) === cleanStr(t.Batch_No))
-        );
+        const arrProdId = cleanStr(arr.Product_Id);
+        const arrProdNorm = cleanItemName(arr.Product_Name || "").toLowerCase();
+
+        // Direct lookup by Trip_Id + Product_Id (never cross-match a different product on the same Trip_Id)
+        const matchedTrip =
+            (arrTripId && arrProdId ? tripRowsByTripAndProd.get(`${arrTripId}_${arrProdId}`) : undefined) ||
+            (tripRows || []).find((t) => {
+                const tProdId = cleanStr(t.Product_Id);
+                const tProdNorm = cleanItemName(t.Product_Name || "").toLowerCase();
+                const sameProd = Boolean(
+                    (arrProdId && tProdId && arrProdId === tProdId) ||
+                    (arrProdNorm && tProdNorm && arrProdNorm === tProdNorm)
+                );
+                if (!sameProd) return false;
+                return Boolean(
+                    (arrTripId && cleanStr(t.Trip_Id) === arrTripId) ||
+                    (cleanStr(arr.Batch_No) && cleanStr(t.Batch_No) && cleanStr(arr.Batch_No) === cleanStr(t.Batch_No))
+                );
+            });
 
         const arrBillType = cleanStr((arr as any).Bill_Type || (arr as any).BillType || matchedTrip?.BillType || "");
 
@@ -1871,19 +1874,18 @@ export const buildPurchaseDeliveryDataset = (
             return;
         }
 
-        const arrProdId = cleanStr(arr.Product_Id || matchedTrip?.Product_Id);
-        const arrProdNorm = cleanItemName(arr.Product_Name || matchedTrip?.Product_Name || "").toLowerCase();
+        const effectiveProdId = cleanStr(arr.Product_Id || matchedTrip?.Product_Id);
+        const effectiveProdNorm = cleanItemName(arr.Product_Name || matchedTrip?.Product_Name || "").toLowerCase();
         const poMatches = (poRows || []).filter((p: any) => {
             const transId = cleanStr(p.Trans_Id || p.PO_Id || p.OrderId || p.Id);
             const arrOrderId = cleanStr(matchedTrip?.OrderId || (arr as any).OrderId || (arr as any).Order_Id || (arr as any).PO_Id);
             return Boolean(arrOrderId && transId && arrOrderId === transId);
         });
-        const matchedPo =
-            poMatches.find((p: any) => {
-                const pId = cleanStr(p.Product_Id);
-                const pName = cleanItemName(p.Product_Name || p.Product_name || "").toLowerCase();
-                return (arrProdId && pId && arrProdId === pId) || (arrProdNorm && pName && pName === arrProdNorm);
-            }) || poMatches[0];
+        const matchedPo = poMatches.find((p: any) => {
+            const pId = cleanStr(p.Product_Id);
+            const pName = cleanItemName(p.Product_Name || p.Product_name || "").toLowerCase();
+            return (effectiveProdId && pId && effectiveProdId === pId) || (effectiveProdNorm && pName && pName === effectiveProdNorm);
+        });
 
         const rawProd = cleanItemName(arr.Product_Name || matchedTrip?.Product_Name || "Item");
         const stockGroup = resolveGroup(arr, rawProd, arr.Product_Id || matchedTrip?.Product_Id);
@@ -1906,37 +1908,33 @@ export const buildPurchaseDeliveryDataset = (
             "-"
         );
 
-        const rawPinStr = cleanStr(
-            (arr as any).Trans_Id ||
-            (arr as any).PIN_Id ||
-            (arr as any).PIN_Ids ||
-            (matchedTrip as any)?.PIN_Id ||
-            (matchedTrip as any)?.Trans_Id
-        );
-        const arrPinIds = rawPinStr
-            ? rawPinStr.split(",").map((s) => s.trim()).filter((s) => /^\d+$/.test(s) && Number(s) > 0)
-            : [];
-        const arrPinId = arrPinIds[0] || "";
-
         const arrPurInvStr = cleanStr((arr as any).Purchase_Inv_No || (arr as any).Purchase_Inv_Nos || "");
         const arrPurInvNos = arrPurInvStr
             ? arrPurInvStr.split(",").map((s) => s.trim()).filter(Boolean)
             : [];
 
-        // Check invoices and payments
-        const invCandidate = cleanStr(arrPurInvNos[0] || matchedTrip?.TR_INV_ID || matchedTrip?.BillNo || (arr as any).BillNo || arr.Batch_No);
-        const invK = invCandidate.toLowerCase();
-        const matchedPay = paymentsMap ? (
-            (arrPurInvNos[0] ? paymentsMap.get(arrPurInvNos[0].toLowerCase()) : undefined) ||
-            paymentsMap.get(invK) ||
-            paymentsMap.get(invK.replace(/^mia\//, "ps/")) ||
-            paymentsMap.get(invK.replace(/^[a-z]+\//, "")) ||
-            (purOrderNo !== "-" ? paymentsMap.get(purOrderNo.toLowerCase()) : undefined)
-        ) : undefined;
+        const rawPinStr = arrPurInvNos.length > 0
+            ? cleanStr(
+                (arr as any).PIN_Id ||
+                (arr as any).PIN_Ids ||
+                (matchedTrip as any)?.PIN_Id ||
+                (arr as any).Trans_Id ||
+                (matchedTrip as any)?.Trans_Id
+            )
+            : "";
+        const arrPinIds = rawPinStr
+            ? rawPinStr.split(",").map((s) => s.trim()).filter((s) => /^\d+$/.test(s) && Number(s) > 0)
+            : [];
+        const arrPinId = arrPinIds[0] || "";
+
+        // Only match payments against actual Purchase Invoice numbers (never against MIA inward journal or batch no)
+        const matchedPay = paymentsMap && arrPurInvNos.length > 0
+            ? arrPurInvNos.map((invNo) => paymentsMap.get(invNo.toLowerCase())).find(Boolean)
+            : undefined;
 
         const purInv = arrPurInvNos.length > 1
             ? `${arrPurInvNos.length} Invoices`
-            : (arrPurInvNos[0] || matchedPay?.invoice_no || (/^ps\//i.test(invCandidate) ? invCandidate : "-"));
+            : (arrPurInvNos[0] || "-");
         const paidAmt = matchedPay && parseNum(matchedPay.Debit_Amt) > 0 ? parseNum(matchedPay.Debit_Amt) : "";
         const isPaid = matchedPay ? parseNum(matchedPay.Bal_Amount) <= 0 && parseNum(matchedPay.Debit_Amt) > 0 : false;
         const status: "COMPLETED" | "NOT COMPLETED" = isPaid ? "COMPLETED" : "NOT COMPLETED";

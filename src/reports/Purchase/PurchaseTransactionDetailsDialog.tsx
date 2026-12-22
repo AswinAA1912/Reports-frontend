@@ -138,25 +138,19 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             .toLowerCase()
             .replace(/[^a-z0-9]/g, "");
 
-    // Find all sibling rows from the delivery report sharing the same Purchase Order Number or TransId
+    // Find all sibling rows from the delivery report sharing the same Purchase Order Number
     const siblingRows = useMemo(() => {
         if (!item) return [];
         const targetPoNorm = normalizePo(item.purOrderNo);
-        const targetTransId = item.transId ? String(item.transId).trim() : "";
         const pool = allDeliveryItems && allDeliveryItems.length > 0 ? allDeliveryItems : [];
         if (!pool.length) return [];
 
         const hasValidPo = targetPoNorm && targetPoNorm !== "pounknown" && targetPoNorm !== "pogeneral";
-        const hasValidTransId = targetTransId && targetTransId !== "-" && targetTransId !== "0";
-
-        if (!hasValidPo && !hasValidTransId) return [];
+        if (!hasValidPo) return [item];
 
         return pool.filter((d) => {
             const dPoNorm = normalizePo(d.purOrderNo);
-            const dTransId = d.transId ? String(d.transId).trim() : "";
-            const poMatches = Boolean(hasValidPo && dPoNorm && dPoNorm === targetPoNorm);
-            const transMatches = Boolean(hasValidTransId && dTransId && dTransId === targetTransId);
-            return poMatches || transMatches;
+            return Boolean(dPoNorm && dPoNorm === targetPoNorm);
         });
     }, [item, allDeliveryItems]);
 
@@ -700,13 +694,46 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
 
     if (!item) return null;
 
+    // Validate that extraOrderDetails actually belongs to this item/order (prevents ID collisions on onlinePurchaseReportItemByOrderId)
+    const validExtraOrderDetails = (() => {
+        if (!extraOrderDetails || extraOrderDetails.length === 0) return [];
+        const normProd = (s: any) =>
+            String(s || "")
+                .replace(/\([^)]*\)/g, "")
+                .replace(/\[Batch:[^\]]*\]/gi, "")
+                .toLowerCase()
+                .replace(/[^a-z0-9]/g, "");
+        const targetNames = new Set<string>();
+        if (item.inwardItem) {
+            const n = normProd(item.inwardItem);
+            if (n) targetNames.add(n);
+        }
+        (item.poItems || []).forEach((p: any) => {
+            const n = normProd(p.itemName || p.item_name);
+            if (n) targetNames.add(n);
+        });
+        const targetPoNorm = normalizePo(item.purOrderNo);
+
+        const matchesItemOrPo = extraOrderDetails.some((extra: any) => {
+            const ePoNorm = normalizePo(extra.invoice_no || extra.Po_Inv_No || extra.PO_No);
+            if (targetPoNorm && ePoNorm && ePoNorm === targetPoNorm) return true;
+            const eName = normProd(extra.Product_Name || extra.Stock_Item || extra.POS_Item_Name);
+            if (eName && Array.from(targetNames).some((t) => eName === t || eName.includes(t) || t.includes(eName))) {
+                return true;
+            }
+            return false;
+        });
+
+        return matchesItemOrPo ? extraOrderDetails : [];
+    })();
+
     const hasPurchaseOrder = Boolean(
         (item.purOrderNo && item.purOrderNo !== "-") ||
-        (extraOrderDetails && extraOrderDetails.length > 0)
+        validExtraOrderDetails.length > 0
     );
 
-    // Derived fields from item & extraOrderDetails
-    const extraFirst = extraOrderDetails && extraOrderDetails.length > 0 ? extraOrderDetails[0] : null;
+    // Derived fields from item & validExtraOrderDetails
+    const extraFirst = validExtraOrderDetails.length > 0 ? validExtraOrderDetails[0] : null;
 
     const retailerName = hasPurchaseOrder
         ? (
@@ -748,7 +775,7 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
     const remarks = hasPurchaseOrder ? (item.remarks || extraFirst?.Narration || "-") : "-";
 
     // All PO items to display in Tab 0 (Order Preview)
-    // Merges all sources (siblingRows, item.poItems, extraOrderDetails) so all distinct products are always shown
+    // Uses authoritative live PO items from validExtraOrderDetails when available, deduplicated by Product_Id / normalized name
     const displayPoItems = (() => {
         if (!hasPurchaseOrder) {
             return [];
@@ -756,31 +783,64 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
 
         const itemMap = new Map<string, any>();
 
-        const getNormKey = (name: string): string =>
-            String(name || "")
+        const getNormKey = (name: string, productId?: any): string => {
+            if (productId !== undefined && productId !== null && String(productId).trim() !== "") {
+                return `pid_${String(productId).trim()}`;
+            }
+            return String(name || "")
+                .replace(/\([^)]*\)/g, "")
+                .replace(/\[Batch:[^\]]*\]/gi, "")
                 .toLowerCase()
                 .replace(/[^a-z0-9]/g, "");
+        };
 
-        // 1. Populate from siblingRows (guarantees every product in this PO from the delivery table is present)
-        siblingRows.forEach((sib) => {
-            const rawName = sib.inwardItem || sib.inwardBatchWithItemName || "Item";
-            const k = getNormKey(rawName);
-            if (!k) return;
-            if (!itemMap.has(k)) {
-                itemMap.set(k, {
-                    itemName: rawName,
-                    orderedQty: sib.tonnageKg || 0,
-                    tonnage: sib.tonnage || (sib.tonnageKg ? formatKgQuantity(sib.tonnageKg) : "-"),
-                    rate: (sib as any).rate && (sib as any).rate !== "As recorded" ? (sib as any).rate : "-",
-                    amount: sib.paymentAmt && sib.paymentAmt !== "As recorded" ? sib.paymentAmt : "-",
-                    unit: (sib as any).unit || "kg",
-                    discount: (sib as any).discount || "-",
-                    qualityCondition: "Standard",
-                });
+        // 1. Authoritative backend live line items from validExtraOrderDetails (OnlinePurchaseReportItemByOrderId)
+        if (validExtraOrderDetails.length > 0) {
+            validExtraOrderDetails.forEach((extra: any) => {
+                const rawName = extra.Product_Name || extra.Stock_Item || extra.POS_Item_Name || "Item";
+                const k = getNormKey(rawName, extra.Product_Id ?? extra.Item_Id);
+                if (!k) return;
+
+                const extraQty = Number(extra.Bill_Qty ?? extra.Total_Qty ?? 0);
+                const rawExtraRate = Number(extra.Rate ?? extra.Item_Rate ?? extra.Taxable_Rate ?? 0);
+                const extraRate = rawExtraRate > 0 ? rawExtraRate : "-";
+                const rawExtraAmt = Number(extra.Amount ?? extra.Final_Amo ?? extra.Taxable_Amount ?? 0);
+                const extraAmt = rawExtraAmt > 0 ? rawExtraAmt : (extraQty > 0 && rawExtraRate > 0 ? extraQty * rawExtraRate : "-");
+                const extraUnit = extra.Bag || "kg";
+                const extraDiscount = extra.Discount || "-";
+                const extraQuality = extra.Grade_Item_Group || "Standard";
+
+                if (!itemMap.has(k)) {
+                    itemMap.set(k, {
+                        itemName: rawName,
+                        orderedQty: extraQty,
+                        tonnage: extraQty > 0 ? formatKgQuantity(extraQty) : "-",
+                        rate: extraRate,
+                        amount: extraAmt,
+                        unit: extraUnit,
+                        discount: extraDiscount,
+                        qualityCondition: extraQuality,
+                    });
+                } else {
+                    const ex = itemMap.get(k);
+                    if (extraQty > 0 && ex.orderedQty === 0) {
+                        ex.orderedQty = extraQty;
+                        ex.tonnage = formatKgQuantity(extraQty);
+                    }
+                    if (extraRate !== "-" && ex.rate === "-") ex.rate = extraRate;
+                    if (extraAmt !== "-" && ex.amount === "-") ex.amount = extraAmt;
+                }
+            });
+
+            if (itemMap.size > 0) {
+                return Array.from(itemMap.values()).map((row, idx) => ({
+                    ...row,
+                    sNo: idx + 1,
+                }));
             }
-        });
+        }
 
-        // 2. Merge pre-formatted poItems from item or sibling rows
+        // 2. Fallback: pre-formatted poItems from item or sibling rows
         const candidatePoItems: any[] = [];
         if (item.poItems && item.poItems.length > 0) candidatePoItems.push(...item.poItems);
         siblingRows.forEach((sib) => {
@@ -789,7 +849,7 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
 
         candidatePoItems.forEach((it) => {
             const rawName = it.itemName || it.item_name || "Item";
-            const k = getNormKey(rawName);
+            const k = getNormKey(rawName, it.productId ?? it.Product_Id);
             if (!k) return;
             const cleanRate = it.rate && it.rate !== "As recorded" ? it.rate : "-";
             const cleanAmount = it.amount && it.amount !== "As recorded" ? it.amount : "-";
@@ -812,47 +872,27 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             }
         });
 
-        // 3. Merge backend live line items from extraOrderDetails (enriching rates, amounts, quantities)
-        (extraOrderDetails || []).forEach((extra: any) => {
-            const rawName = extra.Product_Name || extra.Stock_Item || extra.POS_Item_Name || "Item";
-            const k = getNormKey(rawName);
-            if (!k) return;
-
-            const extraQty = Number(extra.Bill_Qty ?? extra.Total_Qty ?? 0);
-            const rawExtraRate = Number(extra.Rate ?? extra.Item_Rate ?? extra.Taxable_Rate ?? 0);
-            const extraRate = rawExtraRate > 0 ? rawExtraRate : "-";
-            const rawExtraAmt = Number(extra.Amount ?? extra.Final_Amo ?? extra.Taxable_Amount ?? 0);
-            const extraAmt = rawExtraAmt > 0 ? rawExtraAmt : (extraQty > 0 && rawExtraRate > 0 ? extraQty * rawExtraRate : "-");
-            const extraUnit = extra.Bag || "kg";
-            const extraDiscount = extra.Discount || "-";
-            const extraQuality = extra.Grade_Item_Group || "Standard";
-
-            if (itemMap.has(k)) {
-                const ex = itemMap.get(k);
-                if (extraRate !== "-") ex.rate = extraRate;
-                if (extraAmt !== "-") ex.amount = extraAmt;
-                if (extraQty > 0) {
-                    ex.orderedQty = extraQty;
-                    ex.tonnage = formatKgQuantity(extraQty);
+        // 3. Fallback: siblingRows when neither extraOrderDetails nor poItems existed
+        if (itemMap.size === 0) {
+            siblingRows.forEach((sib) => {
+                const rawName = sib.inwardItem || sib.inwardBatchWithItemName || "Item";
+                const k = getNormKey(rawName);
+                if (!k) return;
+                if (!itemMap.has(k)) {
+                    itemMap.set(k, {
+                        itemName: rawName,
+                        orderedQty: sib.tonnageKg || 0,
+                        tonnage: sib.tonnage || (sib.tonnageKg ? formatKgQuantity(sib.tonnageKg) : "-"),
+                        rate: (sib as any).rate && (sib as any).rate !== "As recorded" ? (sib as any).rate : "-",
+                        amount: sib.paymentAmt && sib.paymentAmt !== "As recorded" ? sib.paymentAmt : "-",
+                        unit: (sib as any).unit || "kg",
+                        discount: (sib as any).discount || "-",
+                        qualityCondition: "Standard",
+                    });
                 }
-                if (extraQuality && extraQuality !== "Standard") ex.qualityCondition = extraQuality;
-                if (extraDiscount && extraDiscount !== "-") ex.discount = extraDiscount;
-                if (extraUnit && extraUnit !== "kg") ex.unit = extraUnit;
-            } else {
-                itemMap.set(k, {
-                    itemName: rawName,
-                    orderedQty: extraQty,
-                    tonnage: extraQty > 0 ? formatKgQuantity(extraQty) : "-",
-                    rate: extraRate,
-                    amount: extraAmt,
-                    unit: extraUnit,
-                    discount: extraDiscount,
-                    qualityCondition: extraQuality,
-                });
-            }
-        });
+            });
+        }
 
-        // If items were gathered, return them indexed sequentially
         if (itemMap.size > 0) {
             return Array.from(itemMap.values()).map((row, idx) => ({
                 ...row,
@@ -860,7 +900,6 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             }));
         }
 
-        // Fallback to single clicked row item
         return [
             {
                 sNo: 1,
@@ -974,9 +1013,27 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
 
     // Purchase Invoice records to display in Tab 2 (Pur invoice - 25 columns matching photo)
     const displayInvoices = (() => {
+        const hasItemPurInv =
+            (item.purInvNo && item.purInvNo !== "-") ||
+            Boolean(item.allPurInvNos && item.allPurInvNos.some((n) => n && n !== "-")) ||
+            Boolean(item.invoiceDetails && item.invoiceDetails.some((inv: any) =>
+                (inv.vouNo && inv.vouNo !== "-") ||
+                (inv.refNumber && inv.refNumber !== "-") ||
+                (inv.purInvNo && inv.purInvNo !== "-")
+            ));
+
+        if (!hasItemPurInv) {
+            return [];
+        }
+
         let baseRows: any[] = [];
         if (item.invoiceDetails && item.invoiceDetails.length > 0) {
-            baseRows = item.invoiceDetails;
+            baseRows = item.invoiceDetails.filter((inv: any) =>
+                (inv.vouNo && inv.vouNo !== "-") ||
+                (inv.refNumber && inv.refNumber !== "-") ||
+                (inv.purInvNo && inv.purInvNo !== "-") ||
+                Boolean(inv.PIN_Id)
+            );
         } else if (siblingRows.length > 1) {
             baseRows = siblingRows.filter((s) => (s.purInvNo && s.purInvNo !== "-") || (s as any).PIN_Id);
         } else if (item.allPurInvNos && item.allPurInvNos.length > 0) {
@@ -992,6 +1049,10 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                 refNumber: item.purInvNo,
                 batch: item.batch || "-",
             }];
+        }
+
+        if (baseRows.length === 0) {
+            return [];
         }
 
         return baseRows
@@ -1125,12 +1186,49 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
                 liveAmounts,
                 liveHeader,
             };
-        }).filter((invRow: any) => Boolean(invRow.liveHeader || invRow.transId || (invRow.vouNo && invRow.vouNo !== "-") || (invRow.refNo && invRow.refNo !== "-")));
+        }).filter((invRow: any) => {
+            const hasValidHeaderOrNo = Boolean(
+                invRow.liveHeader ||
+                (invRow.vouNo && invRow.vouNo !== "-") ||
+                (invRow.refNo && invRow.refNo !== "-")
+            );
+            if (!hasValidHeaderOrNo) return false;
+
+            // If live line items exist from ReportingOnlinePurchaseList, verify they actually match this product
+            if (Array.isArray(invRow.liveLos) && invRow.liveLos.length > 0 && item.inwardItem) {
+                const normTarget = String(item.inwardItem)
+                    .replace(/\([^)]*\)/g, "")
+                    .replace(/\[Batch:[^\]]*\]/gi, "")
+                    .toLowerCase()
+                    .replace(/[^a-z0-9]/g, "");
+                if (normTarget) {
+                    const matchesProduct = invRow.liveLos.some((l: any) => {
+                        const pName = String(l.Product_Name || l.Stock_Item || "")
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]/g, "");
+                        return pName && (pName === normTarget || pName.includes(normTarget) || normTarget.includes(pName));
+                    });
+                    if (!matchesProduct) return false;
+                }
+            }
+
+            return true;
+        });
     })();
 
     // Payment records to display in Tab 3 (Payment - 9 columns matching photo)
     const displayPayments = (() => {
-        const rowTransId = resolveInvoiceTransId(item);
+        const hasAnyInvoiceOrPayment =
+            displayInvoices.length > 0 ||
+            (item.paymentNo && item.paymentNo !== "-") ||
+            Boolean(item.allPaymentNos && item.allPaymentNos.some((p) => p && p !== "-")) ||
+            Boolean(item.paymentDetails && item.paymentDetails.length > 0);
+
+        if (!hasAnyInvoiceOrPayment) {
+            return [];
+        }
+
+        const rowTransId = displayInvoices.length > 0 ? resolveInvoiceTransId(item) : null;
         const livePaymentList = rowTransId ? purchasePaymentMap[rowTransId] : undefined;
 
         if (livePaymentList && livePaymentList.length > 0) {
@@ -1188,7 +1286,13 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
 
         let baseRows: any[] = [];
         if (item.paymentDetails && item.paymentDetails.length > 0) {
-            baseRows = item.paymentDetails;
+            baseRows = item.paymentDetails.filter((p: any) =>
+                (p.vouNo && p.vouNo !== "-") ||
+                (p.voucher && p.voucher !== "-") ||
+                (p.paymentNo && p.paymentNo !== "-") ||
+                Number(p.debitAmt) > 0 ||
+                Number(p.creditAmt) > 0
+            );
         } else {
             const validPayments = (item.allPaymentNos && item.allPaymentNos.length > 0
                 ? item.allPaymentNos
@@ -1197,6 +1301,10 @@ export const PurchaseTransactionDetailsDialog: React.FC<PurchaseTransactionDetai
             baseRows = validPayments.map((pNo) => ({
                 voucher: pNo,
             }));
+        }
+
+        if (baseRows.length === 0) {
+            return [];
         }
 
         return baseRows.map((p: any, idx: number) => ({

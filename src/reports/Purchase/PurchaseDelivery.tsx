@@ -40,6 +40,7 @@ import {
     PurchaseDeliveryItem,
     PurchaseDeliveryService,
 } from "../../services/purchaseDelivery.service";
+import { PurchaseInvoiceOnlineService } from "../../services/purchaseInvoiceOnline.service";
 import {
     OnlinePurchaseReportItemByOrderIdService,
     OnlinePurchaseReportItemByOrderIdItem,
@@ -169,9 +170,60 @@ const PurchaseDelivery: React.FC = () => {
 
     // Online Purchase Payment Map (keyed by transId / PIN_Id) from Reporting_Online_Purchase_Payment_List
     const [onlinePaymentMap, setOnlinePaymentMap] = useState<Record<string, PurchasePaymentListItem[]>>({});
+    // Online Purchase Invoice line-item product names (keyed by PIN_Id) to verify product match
+    const [invoiceLosMap, setInvoiceLosMap] = useState<Record<string, string[]>>({});
+
+    const normProdKey = (s: any) =>
+        String(s || "")
+            .replace(/\([^)]*\)/g, "")
+            .replace(/\[Batch:[^\]]*\]/gi, "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+
+    const hasValidInvoiceForRow = React.useCallback(
+        (row: PurchaseDeliveryItem): boolean => {
+            if (!row.purInvNo || row.purInvNo === "-") return false;
+            const lookupKeys = [
+                (row as any).PIN_Id,
+                ...(row.invoiceDetails || []).flatMap((inv: any) => [inv.PIN_Id, inv.transId, inv.Trans_Id]),
+            ]
+                .map((v) => (v !== undefined && v !== null ? String(v).trim() : ""))
+                .filter((v) => /^\d+$/.test(v) && Number(v) > 0);
+
+            const targetProd = normProdKey(row.inwardItem);
+            if (!targetProd) return true;
+
+            for (const k of lookupKeys) {
+                const prods = invoiceLosMap[k];
+                if (Array.isArray(prods) && prods.length > 0) {
+                    const matched = prods.some((p) => p && (p === targetProd || p.includes(targetProd) || targetProd.includes(p)));
+                    if (!matched) return false;
+                }
+            }
+            return true;
+        },
+        [invoiceLosMap]
+    );
 
     const handleOpenDetails = (it: PurchaseDeliveryItem, tab: number = 0) => {
-        setSelectedItemForDialog({ ...it, status: getRowPaymentStatus(it) });
+        const validInv = hasValidInvoiceForRow(it);
+        const cleanedItem: PurchaseDeliveryItem = validInv
+            ? { ...it, status: getRowPaymentStatus(it) }
+            : {
+                  ...it,
+                  purInvNo: "-",
+                  allPurInvNos: [],
+                  invoiceCount: 0,
+                  paymentNo: "-",
+                  allPaymentNos: [],
+                  paymentCount: 0,
+                  paymentAmt: "",
+                  invoiceDetails: [],
+                  paymentDetails: [],
+                  PIN_Id: undefined,
+                  status: "NOT COMPLETED",
+              } as PurchaseDeliveryItem;
+        setSelectedItemForDialog(cleanedItem);
         setDialogInitialTab(tab);
         setDialogOpen(true);
     };
@@ -219,15 +271,6 @@ const PurchaseDelivery: React.FC = () => {
                     const k = String(p.invoice_no).trim().toLowerCase();
                     if (k) {
                         map.set(k, p);
-                        if (k.startsWith("ps/")) {
-                            map.set("mia/" + k.slice(3), p);
-                        }
-                        const cleanNo = k.replace(/^[a-z]+\//, "");
-                        if (cleanNo && cleanNo !== k) {
-                            map.set(cleanNo, p);
-                            const digits = cleanNo.split("/")[0].replace(/^0+/, "");
-                            if (digits) map.set(digits, p);
-                        }
                     }
                 }
             });
@@ -338,17 +381,10 @@ const PurchaseDelivery: React.FC = () => {
 
                         const inwardJou = cleanStr(matchedTrip?.TR_INV_ID || (item as any).TR_INV_ID || item.Ref_Po_Inv_No || item.Trans_Id || "-").replace(/[\r\n]+/g, ", ");
 
-                        const invK = invNo.toLowerCase();
-                        const refK = String(item.Ref_Po_Inv_No || item.Trans_Id || "").trim().toLowerCase();
-                        let matchedPay = (invK && payMap.get(invK)) ||
-                            (refK && payMap.get(refK)) ||
-                            (invK && payMap.get(invK.replace(/^mia\//, "ps/"))) ||
-                            (invK && payMap.get(invK.replace(/^[a-z]+\//, ""))) ||
-                            (refK && payMap.get(refK.replace(/^[a-z]+\//, "")));
-
-                        if (!matchedPay && cleanOrder) {
-                            matchedPay = payMap.get(cleanOrder.toLowerCase());
-                        }
+                        const invK = invNo && !/^(mia|gi|gia|oa|pa|cr|o\.mi)\//i.test(invNo) ? invNo.toLowerCase() : "";
+                        const refK = String(item.Ref_Po_Inv_No || "").trim().toLowerCase();
+                        const matchedPay = (invK && payMap.get(invK)) ||
+                            (refK && !/^(mia|gi|gia|oa|pa|cr|o\.mi)\//i.test(refK) ? payMap.get(refK) : undefined);
 
                         const itemAmt = typeof item.Amount === "number" ? item.Amount : parseFloat(String(item.Amount || 0).replace(/,/g, "")) || 0;
                         let paidAmt: number | string = "";
@@ -700,7 +736,7 @@ const PurchaseDelivery: React.FC = () => {
     // Resolve payment completion status against invoice amount using live onlinePaymentMap
     const getRowPaymentStatus = React.useCallback(
         (row: PurchaseDeliveryItem): "COMPLETED" | "NOT COMPLETED" => {
-            if (!row.purInvNo || row.purInvNo === "-") {
+            if (!hasValidInvoiceForRow(row)) {
                 return "NOT COMPLETED";
             }
 
@@ -867,36 +903,67 @@ const PurchaseDelivery: React.FC = () => {
         });
 
         const unCachedIds = Array.from(candidateTransIds).filter((tId) => !onlinePaymentMap[tId]);
-        if (unCachedIds.length === 0) return;
+        const unCachedInvIds = Array.from(candidateTransIds).filter((tId) => invoiceLosMap[tId] === undefined);
 
-        Promise.allSettled(
-            unCachedIds.map((tId) =>
-                PurchasePaymentOnlineService.getPurchasePaymentList(tId).then((res) => ({
-                    transId: tId,
-                    data: res.data?.data,
-                }))
+        if (unCachedIds.length > 0) {
+            Promise.allSettled(
+                unCachedIds.map((tId) =>
+                    PurchasePaymentOnlineService.getPurchasePaymentList(tId).then((res) => ({
+                        transId: tId,
+                        data: res.data?.data,
+                    }))
+                )
             )
-        )
-            .then((results) => {
-                if (!isMounted) return;
-                const newMap: Record<string, PurchasePaymentListItem[]> = {};
-                results.forEach((r) => {
-                    if (r.status === "fulfilled" && r.value.data) {
-                        newMap[r.value.transId] = Array.isArray(r.value.data) ? r.value.data : [];
+                .then((results) => {
+                    if (!isMounted) return;
+                    const newMap: Record<string, PurchasePaymentListItem[]> = {};
+                    results.forEach((r) => {
+                        if (r.status === "fulfilled" && r.value.data) {
+                            newMap[r.value.transId] = Array.isArray(r.value.data) ? r.value.data : [];
+                        }
+                    });
+                    if (Object.keys(newMap).length > 0) {
+                        setOnlinePaymentMap((prev) => ({ ...prev, ...newMap }));
                     }
+                })
+                .catch((err) => {
+                    console.warn("Could not fetch purchase payments:", err);
                 });
-                if (Object.keys(newMap).length > 0) {
-                    setOnlinePaymentMap((prev) => ({ ...prev, ...newMap }));
-                }
-            })
-            .catch((err) => {
-                console.warn("Could not fetch purchase payments:", err);
-            });
+        }
+
+        if (unCachedInvIds.length > 0) {
+            Promise.allSettled(
+                unCachedInvIds.map((tId) =>
+                    PurchaseInvoiceOnlineService.getPurchaseInvoiceList(tId).then((res) => ({
+                        transId: tId,
+                        losData: res.data?.data?.losData,
+                    }))
+                )
+            )
+                .then((results) => {
+                    if (!isMounted) return;
+                    const newLosMap: Record<string, string[]> = {};
+                    results.forEach((r) => {
+                        if (r.status === "fulfilled") {
+                            const los = Array.isArray(r.value.losData) ? r.value.losData : [];
+                            newLosMap[r.value.transId] = los
+                                .map((l: any) => normProdKey(l.Product_Name || l.Stock_Item || ""))
+                                .filter(Boolean);
+                        }
+                    });
+                    if (Object.keys(newLosMap).length > 0) {
+                        setInvoiceLosMap((prev) => ({ ...prev, ...newLosMap }));
+                    }
+                })
+                .catch((err) => {
+                    console.warn("Could not verify purchase invoice products:", err);
+                });
+        }
 
         return () => {
             isMounted = false;
         };
-    }, [paginatedData, onlinePaymentMap]);
+    }, [paginatedData, onlinePaymentMap, invoiceLosMap]);
 
     // Reset filters
     const handleResetFilters = () => {
@@ -1952,7 +2019,7 @@ const PurchaseDelivery: React.FC = () => {
                                                         },
                                                     }}
                                                 >
-                                                    {row.purInvNo && row.purInvNo !== "-" ? (
+                                                    {hasValidInvoiceForRow(row) ? (
                                                         <Tooltip
                                                             title={`Open Purchase Invoice Tab: Invoices (${row.invoiceCount || 1}): ${row.allPurInvNos && row.allPurInvNos.length > 0 ? row.allPurInvNos.join(", ") : row.purInvNo}`}
                                                             arrow
@@ -2024,7 +2091,7 @@ const PurchaseDelivery: React.FC = () => {
                                                     }}
                                                 >
                                                     {(() => {
-                                                        const lookupKeys = row.purInvNo && row.purInvNo !== "-"
+                                                        const lookupKeys = hasValidInvoiceForRow(row)
                                                             ? [
                                                                 (row as any).PIN_Id,
                                                                 ...(row.invoiceDetails || []).flatMap((inv: any) => [inv.PIN_Id, inv.transId, inv.Trans_Id]),
@@ -2093,7 +2160,7 @@ const PurchaseDelivery: React.FC = () => {
                                                             }
                                                         }
 
-                                                        if (row.paymentNo && row.paymentNo !== "-") {
+                                                        if (hasValidInvoiceForRow(row) && row.paymentNo && row.paymentNo !== "-") {
                                                             return (
                                                                 <Tooltip
                                                                     title={`Open Payment Tab: Payments (${row.paymentCount || 1}): ${row.allPaymentNos && row.allPaymentNos.length > 0 ? row.allPaymentNos.join(", ") : row.paymentNo}`}

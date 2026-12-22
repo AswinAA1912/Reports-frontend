@@ -345,15 +345,6 @@ export const PurchaseDeliveryService = {
           const k = String(p.invoice_no).trim().toLowerCase();
           if (k) {
             paymentsMap.set(k, p);
-            if (k.startsWith("ps/")) {
-              paymentsMap.set("mia/" + k.slice(3), p);
-            }
-            const cleanNo = k.replace(/^[a-z]+\//, "");
-            if (cleanNo && cleanNo !== k) {
-              paymentsMap.set(cleanNo, p);
-              const digits = cleanNo.split("/")[0].replace(/^0+/, "");
-              if (digits) paymentsMap.set(digits, p);
-            }
           }
         }
       });

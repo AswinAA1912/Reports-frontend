@@ -39,6 +39,7 @@ import CloseIcon from "@mui/icons-material/Close";
 import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import TableChartIcon from "@mui/icons-material/TableChart";
 import PersonIcon from "@mui/icons-material/Person";
+import FunctionsIcon from "@mui/icons-material/Functions";
 import dayjs from "dayjs";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -47,6 +48,10 @@ import PageHeader from "../../Layout/PageHeader";
 import AppLayout from "../../Layout/appLayout";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import { toast } from "react-toastify";
 import { SettingsService } from "../../services/reportSettings.services";
 import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
@@ -594,6 +599,22 @@ const OverallStaffReport: React.FC = () => {
     // Column Config State
     const [roleColumns, setRoleColumns] = useState<ColumnConfig[]>(DEFAULT_ROLE_COLUMNS);
     const [preloading, setPreloading] = useState(false);
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
+
+    const evalDerivedValues = (baseValues: Record<string, number>) => {
+        const res: Record<string, number> = {};
+        if (derivedColumns.length === 0) return res;
+        const cache: Record<string, number> = {};
+        const merged = { ...baseValues };
+        derivedColumns.forEach((def) => {
+            const v = evaluateDerivedFormula(merged, def, derivedColumns, cache);
+            merged[def.id] = v;
+            res[def.id] = v;
+        });
+        return res;
+    };
 
     // Template states (Mocking backend templates support)
     const [saveDialogOpen, setSaveDialogOpen] = useState(false);
@@ -1610,6 +1631,18 @@ const OverallStaffReport: React.FC = () => {
                         const val = vt.roleSums[col.key] || 0;
                         vtRow[getColumnLabel(col)] = val;
                     });
+                    if (derivedColumns.length > 0) {
+                        const vtDerived = evalDerivedValues({
+                            Total_Qty: vt.roleSums["Total_Qty"] || 0,
+                            Total_Count: vt.roleSums["Total_Count"] || 0,
+                            Total_Item_Count: vt.roleSums["Total_Item_Count"] || 0,
+                            Total_Kgs: vt.baseKgs || 0,
+                            ...vt.roleSums,
+                        });
+                        derivedColumns.forEach(d => {
+                            vtRow[d.name] = Number((vtDerived[d.id] || 0).toFixed(2));
+                        });
+                    }
                     rows.push(vtRow);
 
                     // 2. Staff Rows (if expanded)
@@ -1633,6 +1666,21 @@ const OverallStaffReport: React.FC = () => {
                                 const val = getStaffCellValue(sc, col.key, col.metric || "qty", qtyType, roleColumns);
                                 staffRow[getColumnLabel(col)] = val;
                             });
+                            if (derivedColumns.length > 0) {
+                                const staffBase: Record<string, number> = {
+                                    Total_Qty: getStaffCellValue(sc, "Total_Qty", "qty", qtyType, roleColumns),
+                                    Total_Count: getStaffCellValue(sc, "Total_Count", "count", qtyType, roleColumns),
+                                    Total_Item_Count: getStaffCellValue(sc, "Total_Item_Count", "item_count", qtyType, roleColumns),
+                                    Total_Kgs: 0,
+                                };
+                                enabledRoles.forEach(col => {
+                                    staffBase[col.key] = getStaffCellValue(sc, col.key, col.metric || "qty", qtyType, roleColumns);
+                                });
+                                const staffDerived = evalDerivedValues(staffBase);
+                                derivedColumns.forEach(d => {
+                                    staffRow[d.name] = Number((staffDerived[d.id] || 0).toFixed(2));
+                                });
+                            }
                             rows.push(staffRow);
 
                             // 3. Invoice Rows (if staff is expanded)
@@ -1711,6 +1759,18 @@ const OverallStaffReport: React.FC = () => {
         enabledRoles.forEach(col => {
             grandRow[getColumnLabel(col)] = grandTotals.roleTotals[col.key] || 0;
         });
+        if (derivedColumns.length > 0) {
+            const grandDerived = evalDerivedValues({
+                Total_Qty: grandTotals.roleTotals["Total_Qty"] || 0,
+                Total_Count: grandTotals.roleTotals["Total_Count"] || 0,
+                Total_Item_Count: grandTotals.roleTotals["Total_Item_Count"] || 0,
+                Total_Kgs: grandTotals.totalKgs || 0,
+                ...grandTotals.roleTotals,
+            });
+            derivedColumns.forEach(d => {
+                grandRow[d.name] = Number((grandDerived[d.id] || 0).toFixed(2));
+            });
+        }
         rows.push(grandRow);
 
         const worksheet = XLSX.utils.json_to_sheet(rows);
@@ -1739,6 +1799,9 @@ const OverallStaffReport: React.FC = () => {
         enabledRoles.forEach(col => {
             cols.push(getColumnLabel(col));
         });
+        derivedColumns.forEach(d => {
+            cols.push(d.name);
+        });
 
         const rows: any[] = [];
 
@@ -1766,6 +1829,18 @@ const OverallStaffReport: React.FC = () => {
                         const val = vt.roleSums[col.key] || 0;
                         vtRowData.push(safeLocaleString(val));
                     });
+                    if (derivedColumns.length > 0) {
+                        const vtDerived = evalDerivedValues({
+                            Total_Qty: vt.roleSums["Total_Qty"] || 0,
+                            Total_Count: vt.roleSums["Total_Count"] || 0,
+                            Total_Item_Count: vt.roleSums["Total_Item_Count"] || 0,
+                            Total_Kgs: vt.baseKgs || 0,
+                            ...vt.roleSums,
+                        });
+                        derivedColumns.forEach(d => {
+                            vtRowData.push((vtDerived[d.id] || 0).toFixed(2));
+                        });
+                    }
                     rows.push(vtRowData);
 
                     // 2. Staff Rows (if expanded)
@@ -1791,6 +1866,21 @@ const OverallStaffReport: React.FC = () => {
                                 const val = getStaffCellValue(sc, col.key, col.metric || "qty", qtyType, roleColumns);
                                 staffRowData.push(safeLocaleString(val));
                             });
+                            if (derivedColumns.length > 0) {
+                                const staffBase: Record<string, number> = {
+                                    Total_Qty: getStaffCellValue(sc, "Total_Qty", "qty", qtyType, roleColumns),
+                                    Total_Count: getStaffCellValue(sc, "Total_Count", "count", qtyType, roleColumns),
+                                    Total_Item_Count: getStaffCellValue(sc, "Total_Item_Count", "item_count", qtyType, roleColumns),
+                                    Total_Kgs: 0,
+                                };
+                                enabledRoles.forEach(col => {
+                                    staffBase[col.key] = getStaffCellValue(sc, col.key, col.metric || "qty", qtyType, roleColumns);
+                                });
+                                const staffDerived = evalDerivedValues(staffBase);
+                                derivedColumns.forEach(d => {
+                                    staffRowData.push((staffDerived[d.id] || 0).toFixed(2));
+                                });
+                            }
                             rows.push(staffRowData);
 
                             // 3. Invoice Rows (if staff is expanded)
@@ -1811,6 +1901,21 @@ const OverallStaffReport: React.FC = () => {
                                         const val = getInvoiceCellValue(inv, col.key, col.metric || "qty", qtyType, roleColumns);
                                         invRowData.push(safeLocaleString(val));
                                     });
+                                    if (derivedColumns.length > 0) {
+                                        const invBase: Record<string, number> = {
+                                            Total_Qty: getInvoiceCellValue(inv, "Total_Qty", "qty", qtyType, roleColumns),
+                                            Total_Count: getInvoiceCellValue(inv, "Total_Count", "count", qtyType, roleColumns),
+                                            Total_Item_Count: getInvoiceCellValue(inv, "Total_Item_Count", "item_count", qtyType, roleColumns),
+                                            Total_Kgs: 0,
+                                        };
+                                        enabledRoles.forEach(col => {
+                                            invBase[col.key] = getInvoiceCellValue(inv, col.key, col.metric || "qty", qtyType, roleColumns);
+                                        });
+                                        const invDerived = evalDerivedValues(invBase);
+                                        derivedColumns.forEach(d => {
+                                            invRowData.push((invDerived[d.id] || 0).toFixed(2));
+                                        });
+                                    }
                                     rows.push(invRowData);
                                 });
                             }
@@ -1836,6 +1941,18 @@ const OverallStaffReport: React.FC = () => {
             const val = grandTotals.roleTotals[col.key] || 0;
             grandRowData.push(safeLocaleString(val));
         });
+        if (derivedColumns.length > 0) {
+            const grandDerived = evalDerivedValues({
+                Total_Qty: grandTotals.roleTotals["Total_Qty"] || 0,
+                Total_Count: grandTotals.roleTotals["Total_Count"] || 0,
+                Total_Item_Count: grandTotals.roleTotals["Total_Item_Count"] || 0,
+                Total_Kgs: grandTotals.totalKgs || 0,
+                ...grandTotals.roleTotals,
+            });
+            derivedColumns.forEach(d => {
+                grandRowData.push((grandDerived[d.id] || 0).toFixed(2));
+            });
+        }
         rows.push(grandRowData);
 
         const doc = new jsPDF("l", "mm", "a4");
@@ -2365,7 +2482,49 @@ const OverallStaffReport: React.FC = () => {
                         />
                     </RadioGroup>
                 </FormControl>
+                <Button
+                    variant="outlined"
+                    size="small"
+                    fullWidth
+                    startIcon={<FunctionsIcon />}
+                    onClick={() => {
+                        setTempDerivedColumns(derivedColumns);
+                        setDrawerOpen(false);
+                        setFormulaDialogOpen(true);
+                    }}
+                    sx={{ textTransform: "none", fontWeight: 600 }}
+                >
+                    Custom Formula Column
+                </Button>
             </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={[
+                    { key: "Total_Kgs", label: "Kgs" },
+                    { key: "Total_Qty", label: "Total Qty" },
+                    { key: "Total_Count", label: "Total Inv Count" },
+                    { key: "Total_Item_Count", label: "Total Item Count" },
+                    ...roleColumns
+                        .filter(c => c.enabled && c.key !== "Total_Qty" && c.key !== "Total_Count" && c.key !== "Total_Item_Count")
+                        .sort((a, b) => a.order - b.order)
+                        .map(c => ({ key: c.key, label: getColumnLabel(c) })),
+                ]}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={{
+                    Total_Kgs: grandTotals.totalKgs || 0,
+                    Total_Qty: grandTotals.roleTotals["Total_Qty"] || 0,
+                    Total_Count: grandTotals.roleTotals["Total_Count"] || 0,
+                    Total_Item_Count: grandTotals.roleTotals["Total_Item_Count"] || 0,
+                    ...grandTotals.roleTotals,
+                }}
+            />
 
             <AppLayout fullWidth>
                 <Box px={2} pb={1} pt={1} sx={{ flex: 1, minHeight: 0, height: "100%", display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -2475,6 +2634,11 @@ const OverallStaffReport: React.FC = () => {
                                                 {getColumnLabel(col)}
                                             </TableCell>
                                         ))}
+                                        {derivedColumns.map(col => (
+                                            <TableCell key={col.id} sx={headerCellSx} align="center">
+                                                {col.name}
+                                            </TableCell>
+                                        ))}
                                     </TableRow>
                                     <TableRow sx={{ borderBottom: "2px solid #1e3a8a", bgcolor: "#bfdbfe" }}>
                                         <TableCell colSpan={3} sx={totalCellSx} align="center">
@@ -2501,6 +2665,21 @@ const OverallStaffReport: React.FC = () => {
                                                 {grandTotals.roleTotals[col.key].toLocaleString()}
                                             </TableCell>
                                         ))}
+                                        {(() => {
+                                            if (derivedColumns.length === 0) return null;
+                                            const grandDerived = evalDerivedValues({
+                                                Total_Qty: grandTotals.roleTotals["Total_Qty"] || 0,
+                                                Total_Count: grandTotals.roleTotals["Total_Count"] || 0,
+                                                Total_Item_Count: grandTotals.roleTotals["Total_Item_Count"] || 0,
+                                                Total_Kgs: grandTotals.totalKgs || 0,
+                                                ...grandTotals.roleTotals,
+                                            });
+                                            return derivedColumns.map(col => (
+                                                <TableCell key={col.id} sx={{ ...totalCellSx, borderRight: "1px solid #e2e8f0" }} align="center">
+                                                    {(grandDerived[col.id] || 0).toFixed(2)}
+                                                </TableCell>
+                                            ));
+                                        })()}
                                     </TableRow>
                                 </TableHead>
                                 <TableBody>
@@ -2658,6 +2837,21 @@ const OverallStaffReport: React.FC = () => {
                                                                     </TableCell>
                                                                 );
                                                             })}
+                                                            {(() => {
+                                                                if (derivedColumns.length === 0) return null;
+                                                                const vtDerived = evalDerivedValues({
+                                                                    Total_Qty: vt.roleSums["Total_Qty"] || 0,
+                                                                    Total_Count: vt.roleSums["Total_Count"] || 0,
+                                                                    Total_Item_Count: vt.roleSums["Total_Item_Count"] || 0,
+                                                                    Total_Kgs: vt.baseKgs || 0,
+                                                                    ...vt.roleSums,
+                                                                });
+                                                                return derivedColumns.map(col => (
+                                                                    <TableCell key={col.id} sx={{ fontWeight: 800, borderRight: "1px solid #cbd5e1", py: 1, bgcolor: "#f1f5f9" }} align="center">
+                                                                        {(vtDerived[col.id] || 0).toFixed(2)}
+                                                                    </TableCell>
+                                                                ));
+                                                            })()}
                                                         </TableRow>
                                                     );
 
@@ -2714,6 +2908,24 @@ const OverallStaffReport: React.FC = () => {
                                                                             </TableCell>
                                                                         );
                                                                     })}
+                                                                    {(() => {
+                                                                        if (derivedColumns.length === 0) return null;
+                                                                        const staffBase: Record<string, number> = {
+                                                                            Total_Qty: getStaffCellValue(sc, "Total_Qty", "qty", qtyType, roleColumns),
+                                                                            Total_Count: getStaffCellValue(sc, "Total_Count", "count", qtyType, roleColumns),
+                                                                            Total_Item_Count: getStaffCellValue(sc, "Total_Item_Count", "item_count", qtyType, roleColumns),
+                                                                            Total_Kgs: 0,
+                                                                        };
+                                                                        roleColumns.filter(c => c.enabled && c.key !== "Total_Qty" && c.key !== "Total_Count" && c.key !== "Total_Item_Count").forEach(col => {
+                                                                            staffBase[col.key] = getStaffCellValue(sc, col.key, col.metric || "qty", qtyType, roleColumns);
+                                                                        });
+                                                                        const staffDerived = evalDerivedValues(staffBase);
+                                                                        return derivedColumns.map(col => (
+                                                                            <TableCell key={col.id} sx={{ color: "#475569", borderRight: "1px solid #e2e8f0", py: 0.8, fontSize: "0.8rem" }} align="center">
+                                                                                {(staffDerived[col.id] || 0).toFixed(2)}
+                                                                            </TableCell>
+                                                                        ));
+                                                                    })()}
                                                                 </TableRow>
                                                             );
                                                             const invoiceRows = isStaffExpanded && hasInvoices ? (
@@ -2759,6 +2971,33 @@ const OverallStaffReport: React.FC = () => {
                                                                                 </TableCell>
                                                                             );
                                                                         })}
+                                                                        {(() => {
+                                                                            if (derivedColumns.length === 0) return null;
+                                                                            const invBase: Record<string, number> = {
+                                                                                Total_Qty: getInvoiceCellValue(inv, "Total_Qty", "qty", qtyType, roleColumns),
+                                                                                Total_Count: getInvoiceCellValue(inv, "Total_Count", "count", qtyType, roleColumns),
+                                                                                Total_Item_Count: getInvoiceCellValue(inv, "Total_Item_Count", "item_count", qtyType, roleColumns),
+                                                                                Total_Kgs: 0,
+                                                                            };
+                                                                            roleColumns.filter(c => c.enabled && c.key !== "Total_Qty" && c.key !== "Total_Count" && c.key !== "Total_Item_Count").forEach(col => {
+                                                                                invBase[col.key] = getInvoiceCellValue(inv, col.key, col.metric || "qty", qtyType, roleColumns);
+                                                                            });
+                                                                            const invDerived = evalDerivedValues(invBase);
+                                                                            return derivedColumns.map(col => (
+                                                                                <TableCell
+                                                                                    key={col.id}
+                                                                                    sx={{
+                                                                                        color: "#475569",
+                                                                                        borderRight: "1px solid #cbd5e1",
+                                                                                        py: 0.6,
+                                                                                        fontSize: "0.8rem"
+                                                                                    }}
+                                                                                    align="center"
+                                                                                >
+                                                                                    {(invDerived[col.id] || 0).toFixed(2)}
+                                                                                </TableCell>
+                                                                            ));
+                                                                        })()}
                                                                     </TableRow>
                                                                 ))
                                                             ) : null;
@@ -2782,7 +3021,7 @@ const OverallStaffReport: React.FC = () => {
                                         })
                                     ) : (
                                         <TableRow>
-                                            <TableCell colSpan={9 + roleColumns.filter(c => c.enabled && c.key !== "Total_Qty" && c.key !== "Total_Count" && c.key !== "Total_Item_Count").length} align="center" sx={{ py: 6 }}>
+                                            <TableCell colSpan={9 + roleColumns.filter(c => c.enabled && c.key !== "Total_Qty" && c.key !== "Total_Count" && c.key !== "Total_Item_Count").length + derivedColumns.length} align="center" sx={{ py: 6 }}>
                                                 No records found.
                                             </TableCell>
                                         </TableRow>

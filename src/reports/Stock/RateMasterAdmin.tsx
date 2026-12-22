@@ -33,6 +33,7 @@ import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import dayjs from "dayjs";
 import SettingsIcon from "@mui/icons-material/Settings";
 import GroupWorkIcon from "@mui/icons-material/GroupWork";
+import FunctionsIcon from "@mui/icons-material/Functions";
 import {
     DndContext,
     closestCenter,
@@ -58,6 +59,10 @@ import PageHeader from "../../Layout/PageHeader";
 import { SettingsService } from "../../services/reportSettings.services";
 import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import CommonPagination from "../../Components/CommonPagination";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -238,6 +243,9 @@ const RateMasterAdminReport: React.FC = () => {
 
     const [columnFilters, setColumnFilters] = useState<Record<string, string[] | undefined>>({});
     const [aggregationMode, setAggregationMode] = useState<Record<string, "sum" | "avg">>({});
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
 
     const [grouping, setGrouping] = useState<string[]>([]);
     const [pendingGrouping, setPendingGrouping] = useState<string[]>([]);
@@ -351,6 +359,14 @@ const RateMasterAdminReport: React.FC = () => {
                         setZeroFilter(dbConfig.zeroFilter);
                         setTempZeroFilter(dbConfig.zeroFilter);
                     }
+                    if (Array.isArray(dbConfig.derivedColumns)) {
+                        setDerivedColumns(dbConfig.derivedColumns);
+                        setTempDerivedColumns(dbConfig.derivedColumns);
+                        syncDerivedColumnsIntoTable(dbConfig.derivedColumns);
+                    } else {
+                        setDerivedColumns([]);
+                        setTempDerivedColumns([]);
+                    }
                 } else {
                     const localAgg = localStorage.getItem(`template_aggMode_${templateId}`);
                     if (localAgg) {
@@ -452,6 +468,8 @@ const RateMasterAdminReport: React.FC = () => {
         setAggregationMode({});
         setColumnFilters({});
         setNumRangeFilter({});
+        setDerivedColumns([]);
+        setTempDerivedColumns([]);
     };
 
     const handleQuickSave = async () => {
@@ -470,6 +488,7 @@ const RateMasterAdminReport: React.FC = () => {
                 columnFilters,
                 rangeFilter: numRangeFilter,
                 zeroFilter,
+                ...(derivedColumns.length > 0 ? { derivedColumns } : {}),
             };
 
             if (selectedTemplateId) {
@@ -571,8 +590,35 @@ const RateMasterAdminReport: React.FC = () => {
         return rawData1.filter(row => matchesZeroFilter(row, zeroFilter, mappedProductIds));
     }, [rawData1, zeroFilter, mappedProductIds]);
 
+    const syncDerivedColumnsIntoTable = React.useCallback((nextDerived: DerivedColumnDefinition[]) => {
+        setColumns((prev) => {
+            const derivedIds = new Set(nextDerived.map((d) => d.id));
+            const baseOnly = prev.filter(
+                (c) => !c.key.startsWith("derived__") || derivedIds.has(c.key)
+            );
+            const existingKeys = new Set(baseOnly.map((c) => c.key));
+            let nextOrder = baseOnly.length;
+            const added = nextDerived
+                .filter((d) => !existingKeys.has(d.id))
+                .map((d) => ({
+                    key: d.id,
+                    label: d.name,
+                    enabled: true,
+                    isNumeric: true,
+                    order: nextOrder++,
+                }));
+            return [
+                ...baseOnly.map((c) => {
+                    const matched = nextDerived.find((d) => d.id === c.key);
+                    return matched ? { ...c, label: matched.name, isNumeric: true } : c;
+                }),
+                ...added,
+            ];
+        });
+    }, []);
+
     const processedRows = useMemo(() => {
-        return radioFilteredRows.filter(row => {
+        const filtered = radioFilteredRows.filter(row => {
             // Text Header filters
             for (const [key, filterVals] of Object.entries(columnFilters)) {
                 if (Array.isArray(filterVals) && filterVals.length > 0) {
@@ -584,7 +630,21 @@ const RateMasterAdminReport: React.FC = () => {
             }
             return true;
         });
-    }, [radioFilteredRows, columnFilters]);
+        if (derivedColumns.length === 0) return filtered;
+        return filtered.map((row) => {
+            const nextRow: any = { ...row };
+            const cache: Record<string, number> = {};
+            derivedColumns.forEach((def) => {
+                nextRow[def.id] = evaluateDerivedFormula(nextRow, def, derivedColumns, cache);
+            });
+            return nextRow;
+        });
+    }, [radioFilteredRows, columnFilters, derivedColumns]);
+
+    const allNumericKeys = useMemo(
+        () => [...NUMERIC_KEYS, ...derivedColumns.map((d) => d.id)],
+        [derivedColumns]
+    );
 
     /* ================= NUMERICAL FILTER HOOK ================= */
     const {
@@ -599,7 +659,7 @@ const RateMasterAdminReport: React.FC = () => {
         filteredAndSortedData: numFilteredAndSortedRows,
         getMinMax,
         clearRangeFilter,
-    } = useNumericalFilter(processedRows, NUMERIC_KEYS);
+    } = useNumericalFilter(processedRows, allNumericKeys);
 
     const [sortConfig, setSortConfig] = useState<{
         key: string | null;
@@ -1434,9 +1494,18 @@ const RateMasterAdminReport: React.FC = () => {
             {/* ******* FILTER DRAWER ******* */}
             <ReportFilterDrawer
                 open={drawerOpen}
-                onToggle={() => setDrawerOpen(p => !p)}
+                onToggle={() =>
+                    setDrawerOpen((p) => {
+                        if (!p) setTempDerivedColumns(derivedColumns);
+                        return !p;
+                    })
+                }
                 onClose={() => setDrawerOpen(false)}
-                onApply={handleApplyFilters}
+                onApply={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    syncDerivedColumnsIntoTable(tempDerivedColumns);
+                    handleApplyFilters();
+                }}
             >
                 <Box display="flex" flexDirection="column" gap={3} p={1}>
                     <Box>
@@ -1472,8 +1541,49 @@ const RateMasterAdminReport: React.FC = () => {
                             <FormControlLabel value="all" control={<Radio size="small" />} label="All" />
                         </RadioGroup>
                     </Box>
+
+                    <Button
+                        fullWidth
+                        size="small"
+                        variant="outlined"
+                        startIcon={<FunctionsIcon />}
+                        onClick={() => {
+                            setTempDerivedColumns(derivedColumns);
+                            setDrawerOpen(false);
+                            setFormulaDialogOpen(true);
+                        }}
+                        sx={{
+                            textTransform: "none",
+                            fontWeight: 700,
+                            fontSize: "0.78rem",
+                            color: "#1E3A8A",
+                            borderColor: "#1E3A8A",
+                            bgcolor: "#f8fafc",
+                            py: 0.9,
+                            "&:hover": { bgcolor: "#eff6ff", borderColor: "#1E3A8A" },
+                        }}
+                    >
+                        Custom Formula Column
+                        {derivedColumns.length > 0 ? ` (${derivedColumns.length})` : ""}
+                    </Button>
                 </Box>
             </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    syncDerivedColumnsIntoTable(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={enabledColumns.filter(
+                    (c) => c.isNumeric && !c.key.startsWith("derived__")
+                )}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={processedRows[0] || null}
+            />
 
 
         </>

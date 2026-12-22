@@ -17,10 +17,16 @@ import {
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
+import FunctionsIcon from "@mui/icons-material/Functions";
 import dayjs from "dayjs";
 import AppLayout from "../../Layout/appLayout";
 import PageHeader from "../../Layout/PageHeader";
 import CommonPagination from "../../Components/CommonPagination";
+import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import DerivedColumnBuilder, {
+  DerivedColumnDefinition,
+  evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import { exportToPDF } from "../../utils/exportToPDF";
 import { exportToExcel } from "../../utils/exportToExcel";
 import { mapForExport } from "../../utils/exportMapper";
@@ -56,6 +62,12 @@ const UnitEconomicsReportPage: React.FC = () => {
   });
 
   const [tempDate, setTempDate] = useState(filters.Date);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [fromDate, setFromDate] = useState(filters.Date.from);
+  const [toDate, setToDate] = useState(filters.Date.to);
+  const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+  const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+  const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
 
   /* -------- HEADER FILTER -------- */
   const [filterAnchor, setFilterAnchor] = useState<null | HTMLElement>(null);
@@ -67,7 +79,7 @@ const UnitEconomicsReportPage: React.FC = () => {
 
   /* -------- SORTING & RANGE FILTER -------- */
   const [sortConfig, setSortConfig] = useState<{
-    key: keyof UnitEconomicsReport;
+    key: string;
     direction: "asc" | "desc";
   } | null>(null);
 
@@ -82,7 +94,8 @@ const UnitEconomicsReportPage: React.FC = () => {
       "List_Rate",
       "COGS",
       "TGP_COGS",
-      "GP_Percentage_COGS"
+      "GP_Percentage_COGS",
+      ...derivedColumns.map((d) => d.id),
     ].includes(key);
   };
 
@@ -99,7 +112,7 @@ const UnitEconomicsReportPage: React.FC = () => {
     };
   };
 
-  const handleSort = (columnKey: keyof UnitEconomicsReport) => {
+  const handleSort = (columnKey: string) => {
     setSortConfig((prev) => {
       if (prev && prev.key === columnKey) {
         return {
@@ -114,7 +127,7 @@ const UnitEconomicsReportPage: React.FC = () => {
     });
   };
 
-  const renderHeader = (label: string, key: keyof UnitEconomicsReport) => {
+  const renderHeader = (label: string, key: string) => {
     const isActive = sortConfig?.key === key;
     const direction = sortConfig?.direction;
 
@@ -159,7 +172,7 @@ const UnitEconomicsReportPage: React.FC = () => {
     );
   };
 
-  const EXPORT_COLUMNS = [
+  const EXPORT_COLUMNS = useMemo(() => [
     { label: "S.No", key: "sno" },
     { label: "Date", key: "Trans_Date", type: "date" },
     { label: "Product", key: "Product_Name" },
@@ -171,7 +184,12 @@ const UnitEconomicsReportPage: React.FC = () => {
     { label: "COGS", key: "COGS", type: "number" },
     { label: "TGP COGS", key: "TGP_COGS", type: "number" },
     { label: "GP % COGS", key: "GP_Percentage_COGS", type: "number" },
-  ];
+    ...derivedColumns.map((d) => ({
+      label: d.name,
+      key: d.id,
+      type: "number",
+    })),
+  ], [derivedColumns]);
 
   /* ================= LOAD DATA ================= */
   useEffect(() => {
@@ -198,7 +216,15 @@ const UnitEconomicsReportPage: React.FC = () => {
 
   /* ================= FILTER & SORT DATA ================= */
   useEffect(() => {
-    let rows = [...rawApiData];
+    let rows: any[] = rawApiData.map((r) => {
+      if (derivedColumns.length === 0) return r;
+      const updated: Record<string, any> = { ...r };
+      const cache: Record<string, number> = {};
+      derivedColumns.forEach((def) => {
+        updated[def.id] = evaluateDerivedFormula(updated, def, derivedColumns, cache);
+      });
+      return updated;
+    });
 
     if (filters.Product !== undefined) {
       rows = rows.filter(
@@ -210,7 +236,7 @@ const UnitEconomicsReportPage: React.FC = () => {
     if (rangeFilter) {
       for (const [key, range] of Object.entries(rangeFilter)) {
         rows = rows.filter((r) => {
-          const val = Number(r[key as keyof UnitEconomicsReport]);
+          const val = Number(r[key]);
           return isNaN(val) || (val >= range[0] && val <= range[1]);
         });
       }
@@ -228,7 +254,7 @@ const UnitEconomicsReportPage: React.FC = () => {
 
     setData(rows);
     setPage(1);
-  }, [rawApiData, filters.Product, sortConfig, rangeFilter]);
+  }, [rawApiData, filters.Product, sortConfig, rangeFilter, derivedColumns]);
 
   /* ================= PAGINATION ================= */
   const paginatedData = data.slice(
@@ -245,8 +271,8 @@ const UnitEconomicsReportPage: React.FC = () => {
   );
 
   /* ================= SUMMARY ================= */
-  const getTotal = (key: keyof UnitEconomicsReport) => {
-    return data.reduce((sum, r) => sum + (Number(r[key]) || 0), 0);
+  const getTotal = (key: string) => {
+    return data.reduce((sum, r) => sum + (Number((r as any)[key]) || 0), 0);
   };
 
   /* ================= HEADER CLICK ================= */
@@ -343,6 +369,62 @@ const UnitEconomicsReportPage: React.FC = () => {
         }
       />
 
+      <ReportFilterDrawer
+        open={drawerOpen}
+        onToggle={() => setDrawerOpen((p) => !p)}
+        onClose={() => setDrawerOpen(false)}
+        fromDate={fromDate}
+        toDate={toDate}
+        onFromDateChange={setFromDate}
+        onToDateChange={setToDate}
+        onApply={() => {
+          setTempDate({ from: fromDate, to: toDate });
+          setFilters((prev) => ({
+            ...prev,
+            Date: { from: fromDate, to: toDate },
+          }));
+        }}
+      >
+        <Box sx={{ mt: 2 }}>
+          <Button
+            variant="outlined"
+            size="small"
+            fullWidth
+            startIcon={<FunctionsIcon />}
+            onClick={() => {
+              setTempDerivedColumns(derivedColumns);
+              setDrawerOpen(false);
+              setFormulaDialogOpen(true);
+            }}
+            sx={{ textTransform: "none", fontWeight: 600 }}
+          >
+            Custom Formula Column
+          </Button>
+        </Box>
+      </ReportFilterDrawer>
+
+      <DerivedColumnBuilder
+        hideTrigger
+        open={formulaDialogOpen}
+        onClose={() => {
+          setDerivedColumns(tempDerivedColumns);
+          setFormulaDialogOpen(false);
+        }}
+        availableColumns={[
+          { key: "Bill_Qty", label: "Quantity" },
+          { key: "Rate", label: "Rate" },
+          { key: "Amount", label: "Amount" },
+          { key: "Min_Rate", label: "Min Rate" },
+          { key: "List_Rate", label: "List Rate" },
+          { key: "COGS", label: "COGS" },
+          { key: "TGP_COGS", label: "TGP COGS" },
+          { key: "GP_Percentage_COGS", label: "GP % COGS" },
+        ]}
+        derivedColumns={tempDerivedColumns}
+        onChangeDerivedColumns={setTempDerivedColumns}
+        sampleRow={rawApiData[0]}
+      />
+
       <AppLayout fullWidth >
         <Box sx={{ overflow: "auto", mt: 0.5 }}>
           <TableContainer
@@ -389,6 +471,11 @@ const UnitEconomicsReportPage: React.FC = () => {
                   <TableCell align="right" sx={headStyle}>
                     {renderHeader("GP % COGS", "GP_Percentage_COGS")}
                   </TableCell>
+                  {derivedColumns.map((col) => (
+                    <TableCell key={col.id} align="right" sx={headStyle}>
+                      {renderHeader(col.name, col.id)}
+                    </TableCell>
+                  ))}
                 </TableRow>
                 <TableRow
                   sx={{
@@ -439,6 +526,11 @@ const UnitEconomicsReportPage: React.FC = () => {
 
                   {/* GP % COGS */}
                   <TableCell />
+                  {derivedColumns.map((col) => (
+                    <TableCell key={col.id} align="right" sx={{ fontWeight: 700 }}>
+                      {getTotal(col.id).toFixed(2)}
+                    </TableCell>
+                  ))}
                 </TableRow>
               </TableHead>
 
@@ -465,6 +557,16 @@ const UnitEconomicsReportPage: React.FC = () => {
                         ? `${Number(row.GP_Percentage_COGS).toFixed(2)}%`
                         : "-"}
                     </TableCell>
+                    {derivedColumns.map((col) => {
+                      const val = (row as any)[col.id];
+                      return (
+                        <TableCell key={col.id} align="right">
+                          {val !== undefined && val !== null && !isNaN(Number(val))
+                            ? Number(val).toFixed(2)
+                            : "-"}
+                        </TableCell>
+                      );
+                    })}
                   </TableRow>
                 ))}
               </TableBody>

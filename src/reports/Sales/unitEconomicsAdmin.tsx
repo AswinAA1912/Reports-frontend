@@ -35,6 +35,7 @@ import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import FilterAltIcon from "@mui/icons-material/FilterAlt";
+import FunctionsIcon from "@mui/icons-material/Functions";
 
 import {
     DndContext,
@@ -57,6 +58,10 @@ import AppLayout from "../../Layout/appLayout";
 import PageHeader from "../../Layout/PageHeader";
 import CommonPagination from "../../Components/CommonPagination";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import { exportToPDF } from "../../utils/exportToPDF";
 import { exportToExcel } from "../../utils/exportToExcel";
 import { mapForExport } from "../../utils/exportMapper";
@@ -249,6 +254,9 @@ const UnitEconomicsAdmin: React.FC = () => {
     const [fromDate, setFromDate] = useState(today);
     const [toDate, setToDate] = useState(today);
     const [rateType, setRateType] = useState<"cogs" | "min">("cogs");
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
 
     /* -------- HEADER FILTER -------- */
     const [filterAnchor, setFilterAnchor] = useState<null | HTMLElement>(null);
@@ -296,8 +304,28 @@ const UnitEconomicsAdmin: React.FC = () => {
     );
 
     const isNumericColumn = (key: string) => {
-        return NUMERIC_KEYS.includes(key);
+        return NUMERIC_KEYS.includes(key) || key.startsWith("derived__");
     };
+
+    const syncDerivedColumnsIntoTable = useCallback((defs: DerivedColumnDefinition[]) => {
+        setColumns((prev) => {
+            const nonDerived = prev.filter((c) => !c.key.startsWith("derived__"));
+            const existingMap = new Map(prev.map((c) => [c.key, c]));
+            let nextOrder = nonDerived.length;
+            const derivedCols: ColumnConfig[] = defs.map((def) => {
+                const existing = existingMap.get(def.id);
+                return {
+                    key: def.id,
+                    label: def.name,
+                    enabled: existing ? existing.enabled : true,
+                    isNumeric: true,
+                    order: existing ? existing.order : nextOrder++,
+                    groupBy: existing?.groupBy || 0,
+                };
+            });
+            return [...nonDerived, ...derivedCols];
+        });
+    }, []);
 
     const getMinMax = (key: string) => {
         const nums = rawApiData
@@ -608,7 +636,15 @@ const UnitEconomicsAdmin: React.FC = () => {
 
     /* ================= FILTER AND SORT DATA ================= */
     useEffect(() => {
-        let rows = [...rawApiData];
+        let rows = rawApiData.map((r: any) => {
+            if (derivedColumns.length === 0) return r;
+            const updated: Record<string, any> = { ...r };
+            const cache: Record<string, number> = {};
+            derivedColumns.forEach((def) => {
+                updated[def.id] = evaluateDerivedFormula(updated, def, derivedColumns, cache);
+            });
+            return updated;
+        });
 
         // Header / Categorical filters
         for (const [key, selected] of Object.entries(columnFilters)) {
@@ -657,7 +693,7 @@ const UnitEconomicsAdmin: React.FC = () => {
 
         setData(rows);
         setPage(1);
-    }, [rawApiData, columnFilters, rangeFilter, sortConfig, columns]);
+    }, [rawApiData, columnFilters, rangeFilter, sortConfig, columns, derivedColumns]);
 
     /* ================= ENABLED & ORDERED COLUMNS ================= */
     const sortedColumns = useMemo(() => {
@@ -1142,6 +1178,39 @@ const UnitEconomicsAdmin: React.FC = () => {
                         Date: { from: fromDate, to: toDate }
                     }));
                 }}
+            >
+                <Box sx={{ mt: 2 }}>
+                    <Button
+                        variant="outlined"
+                        size="small"
+                        fullWidth
+                        startIcon={<FunctionsIcon />}
+                        onClick={() => {
+                            setTempDerivedColumns(derivedColumns);
+                            setDrawerOpen(false);
+                            setFormulaDialogOpen(true);
+                        }}
+                        sx={{ textTransform: "none", fontWeight: 600 }}
+                    >
+                        Custom Formula Column
+                    </Button>
+                </Box>
+            </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    syncDerivedColumnsIntoTable(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={enabledColumns
+                    .filter((c) => c.isNumeric && !c.key.startsWith("derived__"))
+                    .map((c) => ({ key: c.key, label: c.label }))}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={rawApiData[0]}
             />
 
             <AppLayout fullWidth>

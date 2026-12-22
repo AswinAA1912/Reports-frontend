@@ -35,6 +35,7 @@ import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
 import CloseIcon from "@mui/icons-material/Close";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import FilterAltIcon from "@mui/icons-material/FilterAlt";
+import FunctionsIcon from "@mui/icons-material/Functions";
 import dayjs from "dayjs";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -42,6 +43,10 @@ import * as XLSX from "xlsx-js-style";
 import PageHeader from "../../Layout/PageHeader";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import { toast } from "react-toastify";
 import { SettingsService } from "../../services/reportSettings.services";
 import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
@@ -1961,6 +1966,9 @@ const OverallItemwise: React.FC = () => {
 
     // Column Config State for 2nd API columns
     const [itemColumns, setItemColumns] = useState<ColumnConfig[]>(DEFAULT_ITEM_COLUMNS);
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
 
     // Enabled columns sorted by order
     const enabledItemColumns = useMemo(() => {
@@ -2293,11 +2301,20 @@ const OverallItemwise: React.FC = () => {
             }
         });
 
-        const result = Array.from(groupMap.values()).map(entry => ({
-            ...entry,
-            invoiceCount: entry.invoices.size,
-            splitKgs: qtyType === "Act_Qty" ? entry.Act_Qty : entry.Bill_Qty
-        }));
+        const result = Array.from(groupMap.values()).map(entry => {
+            const base: Record<string, any> = {
+                ...entry,
+                invoiceCount: entry.invoices.size,
+                splitKgs: qtyType === "Act_Qty" ? entry.Act_Qty : entry.Bill_Qty
+            };
+            if (derivedColumns.length > 0) {
+                const cache: Record<string, number> = {};
+                derivedColumns.forEach((def) => {
+                    base[def.id] = evaluateDerivedFormula(base, def, derivedColumns, cache);
+                });
+            }
+            return base;
+        });
 
         // Sort dynamically by enabled columns in their configured order
         result.sort((a, b) => {
@@ -2808,6 +2825,10 @@ const OverallItemwise: React.FC = () => {
                                 rowObj[col.label] = item[col.key] ?? "-";
                             });
                             rowObj["Split Kgs"] = item.splitKgs;
+                            derivedColumns.forEach(d => {
+                                const val = Number(item[d.id]);
+                                rowObj[d.name] = !isNaN(val) ? Number(val.toFixed(2)) : "-";
+                            });
                             rows.push(rowObj);
                         });
                     } else {
@@ -2820,6 +2841,9 @@ const OverallItemwise: React.FC = () => {
                             rowObj[col.label] = "-";
                         });
                         rowObj["Split Kgs"] = vt.baseKgs;
+                        derivedColumns.forEach(d => {
+                            rowObj[d.name] = "-";
+                        });
                         rows.push(rowObj);
                     }
                 });
@@ -2836,6 +2860,9 @@ const OverallItemwise: React.FC = () => {
             totalObj[col.label] = "";
         });
         totalObj["Split Kgs"] = grandTotals.totalKgs;
+        derivedColumns.forEach(d => {
+            totalObj[d.name] = "";
+        });
         rows.push(totalObj);
 
         const worksheet = XLSX.utils.json_to_sheet(rows);
@@ -2895,7 +2922,7 @@ const OverallItemwise: React.FC = () => {
         doc.setFontSize(14);
         doc.text(`Group Wise Item Report (${fromDate} to ${toDate}) - Detailed Items`, 40, 30);
 
-        const headCols = ["Category", "Group", "Voucher Type", ...enabledItemColumns.map(c => c.label), "Split Kgs"];
+        const headCols = ["Category", "Group", "Voucher Type", ...enabledItemColumns.map(c => c.label), "Split Kgs", ...derivedColumns.map(d => d.name)];
         const tableBody: any[] = [];
 
         tableCategories.forEach(cat => {
@@ -2912,7 +2939,11 @@ const OverallItemwise: React.FC = () => {
                                 g.groupName,
                                 vt.name,
                                 ...enabledItemColumns.map(col => String(item[col.key] ?? "-")),
-                                item.splitKgs.toLocaleString()
+                                item.splitKgs.toLocaleString(),
+                                ...derivedColumns.map(d => {
+                                    const val = Number(item[d.id]);
+                                    return !isNaN(val) ? val.toFixed(2) : "-";
+                                })
                             ];
                             tableBody.push(row);
                         });
@@ -2922,7 +2953,8 @@ const OverallItemwise: React.FC = () => {
                             g.groupName,
                             vt.name,
                             ...enabledItemColumns.map(() => "-"),
-                            vt.baseKgs.toLocaleString()
+                            vt.baseKgs.toLocaleString(),
+                            ...derivedColumns.map(() => "-")
                         ];
                         tableBody.push(row);
                     }
@@ -2935,7 +2967,8 @@ const OverallItemwise: React.FC = () => {
             "",
             "Grand Total",
             ...enabledItemColumns.map(() => ""),
-            grandTotals.totalKgs.toLocaleString()
+            grandTotals.totalKgs.toLocaleString(),
+            ...derivedColumns.map(() => "")
         ]);
 
         autoTable(doc, {
@@ -3080,7 +3113,52 @@ const OverallItemwise: React.FC = () => {
                         />
                     </RadioGroup>
                 </FormControl>
+                <Button
+                    variant="outlined"
+                    size="small"
+                    fullWidth
+                    startIcon={<FunctionsIcon />}
+                    onClick={() => {
+                        setTempDerivedColumns(derivedColumns);
+                        setDrawerOpen(false);
+                        setFormulaDialogOpen(true);
+                    }}
+                    sx={{ textTransform: "none", fontWeight: 600 }}
+                >
+                    Custom Formula Column
+                </Button>
             </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={[
+                    { key: "splitKgs", label: "Split Kgs" },
+                    { key: "Bill_Qty", label: "Bill Qty" },
+                    { key: "Act_Qty", label: "Act Qty" },
+                    { key: "itemCount", label: "Item Count" },
+                    { key: "invoiceCount", label: "Invoice Count" },
+                    { key: "Brokerage", label: "Brokerage" },
+                    { key: "Coolie", label: "Coolie" },
+                ]}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={
+                    Object.values(itemData).flat()[0] || {
+                        splitKgs: 100,
+                        Bill_Qty: 100,
+                        Act_Qty: 100,
+                        itemCount: 1,
+                        invoiceCount: 1,
+                        Brokerage: 0,
+                        Coolie: 0,
+                    }
+                }
+            />
 
             <Box px={2} pb={1} pt={1} sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
                 {/* Active Godown & Column Filter Chips */}
@@ -3209,9 +3287,18 @@ const OverallItemwise: React.FC = () => {
                                             </TableCell>
                                         );
                                     })}
-                                    <TableCell sx={{ ...headerCellSx, borderRight: "none" }} align="center">
+                                    <TableCell sx={{ ...headerCellSx, borderRight: derivedColumns.length ? "1px solid rgba(255,255,255,0.2)" : "none" }} align="center">
                                         Split Kgs
                                     </TableCell>
+                                    {derivedColumns.map((col, idx) => (
+                                        <TableCell
+                                            key={col.id}
+                                            sx={{ ...headerCellSx, borderRight: idx === derivedColumns.length - 1 ? "none" : "1px solid rgba(255,255,255,0.2)" }}
+                                            align="center"
+                                        >
+                                            {col.name}
+                                        </TableCell>
+                                    ))}
                                 </TableRow>
 
                                 {/* Grand Total Row */}
@@ -3231,9 +3318,15 @@ const OverallItemwise: React.FC = () => {
                                     {enabledItemColumns.map(col => (
                                         <TableCell key={col.key} sx={totalCellSx} />
                                     ))}
-                                    <TableCell sx={{ ...totalCellSx, borderRight: "none" }} align="center">
+                                    <TableCell sx={{ ...totalCellSx, borderRight: derivedColumns.length ? "1px solid #93c5fd" : "none" }} align="center">
                                         {grandTotals.totalKgs.toLocaleString()}
                                     </TableCell>
+                                    {derivedColumns.map((col, idx) => (
+                                        <TableCell
+                                            key={col.id}
+                                            sx={{ ...totalCellSx, borderRight: idx === derivedColumns.length - 1 ? "none" : "1px solid #93c5fd" }}
+                                        />
+                                    ))}
                                 </TableRow>
                             </TableHead>
 
@@ -3369,9 +3462,18 @@ const OverallItemwise: React.FC = () => {
                                                             </TableCell>
                                                         ))}
 
-                                                        <TableCell sx={{ fontWeight: 700, color: "#64748b", borderRight: "none", py: 0.8 }} align="center">
+                                                        <TableCell sx={{ fontWeight: 700, color: "#64748b", borderRight: derivedColumns.length ? "1px solid #cbd5e1" : "none", py: 0.8 }} align="center">
                                                             {vt.baseKgs.toLocaleString()}
                                                         </TableCell>
+                                                        {derivedColumns.map((col, idx) => (
+                                                            <TableCell
+                                                                key={col.id}
+                                                                sx={{ color: "#94a3b8", fontStyle: "italic", borderRight: idx === derivedColumns.length - 1 ? "none" : "1px solid #cbd5e1", py: 0.8 }}
+                                                                align="center"
+                                                            >
+                                                                -
+                                                            </TableCell>
+                                                        ))}
                                                     </TableRow>
                                                 );
 
@@ -3382,7 +3484,7 @@ const OverallItemwise: React.FC = () => {
                                                 const itemRows = isExpanded ? (
                                                     isLoadingItemData ? (
                                                         <TableRow key={`${vKey}_loading`}>
-                                                            <TableCell colSpan={enabledItemColumns.length + 3} sx={{ py: 1.5, textAlign: "center", bgcolor: "#fafafa" }}>
+                                                            <TableCell colSpan={enabledItemColumns.length + 3 + derivedColumns.length} sx={{ py: 1.5, textAlign: "center", bgcolor: "#fafafa" }}>
                                                                 <Box display="flex" alignItems="center" justifyContent="center" gap={1}>
                                                                     <CircularProgress size={18} />
                                                                     <Typography variant="body2" color="text.secondary" fontSize="0.775rem">
@@ -3486,7 +3588,7 @@ const OverallItemwise: React.FC = () => {
                                                                         fontWeight: 700,
                                                                         color: "#0f766e",
                                                                         bgcolor: "#f0fdfa",
-                                                                        borderRight: "none",
+                                                                        borderRight: derivedColumns.length ? "1px solid #cbd5e1" : "none",
                                                                         py: 0.5,
                                                                         fontSize: "0.8rem"
                                                                     }}
@@ -3494,11 +3596,29 @@ const OverallItemwise: React.FC = () => {
                                                                 >
                                                                     {item.splitKgs.toLocaleString()}
                                                                 </TableCell>
+                                                                {derivedColumns.map((col, idx) => {
+                                                                    const val = Number(item[col.id]);
+                                                                    return (
+                                                                        <TableCell
+                                                                            key={col.id}
+                                                                            sx={{
+                                                                                fontWeight: 600,
+                                                                                color: "#334155",
+                                                                                borderRight: idx === derivedColumns.length - 1 ? "none" : "1px solid #cbd5e1",
+                                                                                py: 0.5,
+                                                                                fontSize: "0.775rem"
+                                                                            }}
+                                                                            align="center"
+                                                                        >
+                                                                            {!isNaN(val) ? val.toFixed(2) : "-"}
+                                                                        </TableCell>
+                                                                    );
+                                                                })}
                                                             </TableRow>
                                                         ))
                                                     ) : (
                                                         <TableRow key={`${vKey}_no_data`}>
-                                                            <TableCell colSpan={enabledItemColumns.length + 3} sx={{ py: 1, textAlign: "center", bgcolor: "#fbfbfe", color: "text.secondary", fontSize: "0.75rem", fontStyle: "italic" }}>
+                                                            <TableCell colSpan={enabledItemColumns.length + 3 + derivedColumns.length} sx={{ py: 1, textAlign: "center", bgcolor: "#fbfbfe", color: "text.secondary", fontSize: "0.75rem", fontStyle: "italic" }}>
                                                                 No individual item records found for {vt.name}
                                                             </TableCell>
                                                         </TableRow>
@@ -3516,7 +3636,7 @@ const OverallItemwise: React.FC = () => {
                                     })
                                 ) : (
                                     <TableRow>
-                                        <TableCell colSpan={enabledItemColumns.length + 6} align="center" sx={{ py: 4 }}>
+                                        <TableCell colSpan={enabledItemColumns.length + 6 + derivedColumns.length} align="center" sx={{ py: 4 }}>
                                             <Typography variant="body2" color="text.secondary">
                                                 No group data found for the selected dates and filters.
                                             </Typography>

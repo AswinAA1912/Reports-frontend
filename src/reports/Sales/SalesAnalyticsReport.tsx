@@ -36,6 +36,10 @@ import GroupWorkIcon from "@mui/icons-material/GroupWork";
 import AppLayout, { useToggleMode } from "../../Layout/appLayout";
 import PageHeader from "../../Layout/PageHeader";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import CommonPagination from "../../Components/CommonPagination";
 import { DndContext, closestCenter, } from "@dnd-kit/core";
 import jsPDF from "jspdf";
@@ -278,6 +282,9 @@ const SalesReport: React.FC = () => {
     const [toDate, setToDate] = useState(today);
     const [avgDivisor, setAvgDivisor] = useState<number>(1);
     const [tempAvgDivisor, setTempAvgDivisor] = useState<string>("");
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
     const [filters, setFilters] = useState<FiltersMap>({
         Date: { from: today, to: today },
         columnFilters: {},
@@ -611,24 +618,55 @@ const SalesReport: React.FC = () => {
     /* ================= FILTERING ================= */
 
     const adjustedRows = useMemo(() => {
-        if (!Number.isFinite(avgDivisor) || avgDivisor <= 0 || avgDivisor === 1) {
+        const hasDivisor = Number.isFinite(avgDivisor) && avgDivisor > 0 && avgDivisor !== 1;
+        if (!hasDivisor && derivedColumns.length === 0) {
             return rawRows;
         }
         return rawRows.map((row) => {
-            const nextRow = { ...row };
-            AVG_COLUMN_KEYS.forEach((key) => {
-                const rawVal = row[key];
-                if (rawVal === null || rawVal === undefined || String(rawVal).trim() === "") {
-                    return;
-                }
-                const num = Number(rawVal);
-                if (Number.isFinite(num)) {
-                    nextRow[key] = Number((num / avgDivisor).toFixed(2));
-                }
-            });
+            const nextRow: Record<string, any> = { ...row };
+            if (hasDivisor) {
+                AVG_COLUMN_KEYS.forEach((key) => {
+                    const rawVal = row[key];
+                    if (rawVal === null || rawVal === undefined || String(rawVal).trim() === "") {
+                        return;
+                    }
+                    const num = Number(rawVal);
+                    if (Number.isFinite(num)) {
+                        nextRow[key] = Number((num / avgDivisor).toFixed(2));
+                    }
+                });
+            }
+            if (derivedColumns.length > 0) {
+                const cache: Record<string, number> = {};
+                derivedColumns.forEach((def) => {
+                    nextRow[def.id] = evaluateDerivedFormula(nextRow, def, derivedColumns, cache);
+                });
+            }
             return nextRow;
         });
-    }, [rawRows, avgDivisor]);
+    }, [rawRows, avgDivisor, derivedColumns]);
+
+    const syncDerivedColumnsIntoTable = (defs: DerivedColumnDefinition[]) => {
+        const updateCols = (prev: ColumnConfig[]) => {
+            const nonDerived = prev.filter((c) => !c.key.startsWith("derived__"));
+            const existingMap = new Map(prev.map((c) => [c.key, c]));
+            let nextOrder = nonDerived.length;
+            const derivedCols: ColumnConfig[] = defs.map((def) => {
+                const existing = existingMap.get(def.id);
+                return {
+                    key: def.id,
+                    label: def.name,
+                    enabled: existing ? existing.enabled : true,
+                    isNumeric: true,
+                    order: existing ? existing.order : nextOrder++,
+                    groupBy: existing?.groupBy || 0,
+                };
+            });
+            return [...nonDerived, ...derivedCols];
+        };
+        setAbstractColumns(updateCols);
+        setExpandedColumns(updateCols);
+    };
 
     const filteredRows = useMemo(() => {
         return adjustedRows.filter(row => {
@@ -665,6 +703,11 @@ const SalesReport: React.FC = () => {
         });
     }, [adjustedRows, filters, stockFilter]);
 
+    const allNumericKeys = useMemo(
+        () => [...NUMERIC_KEYS, ...derivedColumns.map((d) => d.id)],
+        [derivedColumns]
+    );
+
     const {
         sortConfig: numSortConfig,
         rangeFilter: numRangeFilter,
@@ -677,7 +720,7 @@ const SalesReport: React.FC = () => {
         filteredAndSortedData: numFilteredAndSortedRows,
         getMinMax,
         clearRangeFilter,
-    } = useNumericalFilter(filteredRows, NUMERIC_KEYS);
+    } = useNumericalFilter(filteredRows, allNumericKeys);
 
     /* ================= TOTALS ================= */
 
@@ -1054,10 +1097,16 @@ const SalesReport: React.FC = () => {
                                         textDecoration: "underline"
                                     }}
                                     onClick={() => {
+                                        const rawLedgerId =
+                                            row["Retailer_Id"] ??
+                                            row["Ledger_Id"] ??
+                                            row["retailer_id"] ??
+                                            row["ledger_id"] ??
+                                            "";
 
                                         const params = new URLSearchParams({
-                                            ledgerId: String(row["Retailer_Id"]),
-                                            ledgerName: String(row["Ledger_Name"]),
+                                            ledgerId: rawLedgerId !== undefined && rawLedgerId !== null ? String(rawLedgerId) : "",
+                                            ledgerName: String(row["Ledger_Name"] ?? ""),
                                             from: filters.Date.from,
                                             to: filters.Date.to
                                         });
@@ -1447,7 +1496,37 @@ const SalesReport: React.FC = () => {
                     InputLabelProps={{ shrink: true }}
                     sx={{ mt: 1, mb: 2 }}
                 />
+                <Button
+                    variant="outlined"
+                    size="small"
+                    fullWidth
+                    startIcon={<FunctionsIcon />}
+                    onClick={() => {
+                        setTempDerivedColumns(derivedColumns);
+                        setDrawerOpen(false);
+                        setFormulaDialogOpen(true);
+                    }}
+                    sx={{ textTransform: "none", fontWeight: 600, mb: 1 }}
+                >
+                    Custom Formula Column
+                </Button>
             </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    syncDerivedColumnsIntoTable(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={enabledColumns
+                    .filter((c) => c.isNumeric && !c.key.startsWith("derived__"))
+                    .map((c) => ({ key: c.key, label: c.label }))}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={adjustedRows[0]}
+            />
 
             < AppLayout fullWidth >
                 <Box sx={{ overflow: "auto", mt: 1 }}>

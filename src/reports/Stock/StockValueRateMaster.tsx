@@ -19,8 +19,10 @@ import {
     FormControlLabel,
     FormControl,
     FormLabel,
-    Typography
+    Typography,
+    Button,
 } from "@mui/material";
+import FunctionsIcon from "@mui/icons-material/Functions";
 import dayjs from "dayjs";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import PageHeader from "../../Layout/PageHeader";
@@ -34,6 +36,10 @@ import {
     StockValue,
 } from "../../services/stockValueRateMaster.service";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 
 /* ================= COMPONENT ================= */
 
@@ -57,6 +63,9 @@ const StockValueRateMasterReport: React.FC = () => {
     const [filterAnchor, setFilterAnchor] = useState<null | HTMLElement>(null);
     const [activeHeader, setActiveHeader] = useState<string | null>(null);
     const [selectedBrand, setSelectedBrand] = useState<string>("All");
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
 
     const [page, setPage] = useState(1);
     const [rowsPerPage, setRowsPerPage] = useState(100);
@@ -146,8 +155,21 @@ const StockValueRateMasterReport: React.FC = () => {
                 (row) => row.POS_Brand_Name === selectedBrand
             );
         }
-        return rows;
-    }, [mergedData, columnFilters, selectedBrand]);
+        if (derivedColumns.length === 0) return rows;
+        return rows.map((row) => {
+            const nextRow: any = { ...row };
+            const cache: Record<string, number> = {};
+            derivedColumns.forEach((def) => {
+                nextRow[def.id] = evaluateDerivedFormula(nextRow, def, derivedColumns, cache);
+            });
+            return nextRow;
+        });
+    }, [mergedData, columnFilters, selectedBrand, derivedColumns]);
+
+    const allNumericKeys = useMemo(
+        () => ["Min_Rate", "Rate", "CL_Rate", ...derivedColumns.map((d) => d.id)],
+        [derivedColumns]
+    );
 
     const {
         sortConfig: numSortConfig,
@@ -161,7 +183,7 @@ const StockValueRateMasterReport: React.FC = () => {
         filteredAndSortedData: numFilteredAndSortedRows,
         getMinMax,
         clearRangeFilter,
-    } = useNumericalFilter(filterProcessedData, ["Min_Rate", "Rate", "CL_Rate"]);
+    } = useNumericalFilter(filterProcessedData, allNumericKeys);
 
     const filteredData = useMemo(() => {
         if (numSortConfig) {
@@ -213,7 +235,7 @@ const StockValueRateMasterReport: React.FC = () => {
 
     /* ================= EXPORT ================= */
     const handleExportPDF = () => {
-        const headers = ["S.No", "Product Name", "Min Rate", "List Rate", "CL Rate"];
+        const headers = ["S.No", "Product Name", "Min Rate", "List Rate", "CL Rate", ...derivedColumns.map((d) => d.name)];
 
         const data: any[] = [];
         let sno = 1;
@@ -226,7 +248,7 @@ const StockValueRateMasterReport: React.FC = () => {
                 prev?.POS_Brand_Name !== row.POS_Brand_Name;
 
             if (showGroup) {
-                data.push([row.POS_Brand_Name, "", "", "", ""]);
+                data.push([row.POS_Brand_Name, "", "", "", "", ...derivedColumns.map(() => "")]);
             }
 
             data.push([
@@ -235,6 +257,9 @@ const StockValueRateMasterReport: React.FC = () => {
                 formatINR(row.Min_Rate),
                 formatINR(row.Rate),
                 formatINR(row.CL_Rate),
+                ...derivedColumns.map((d) =>
+                    Number((row as any)[d.id] ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })
+                ),
             ]);
         });
 
@@ -242,7 +267,7 @@ const StockValueRateMasterReport: React.FC = () => {
     };
 
     const handleExportExcel = () => {
-        const headers = ["S.No", "Product Name", "Min Rate", "List Rate", "CL Rate"];
+        const headers = ["S.No", "Product Name", "Min Rate", "List Rate", "CL Rate", ...derivedColumns.map((d) => d.name)];
 
         const data: any[] = [];
         let sno = 1;
@@ -255,7 +280,7 @@ const StockValueRateMasterReport: React.FC = () => {
                 prev?.POS_Brand_Name !== row.POS_Brand_Name;
 
             if (showGroup) {
-                data.push([row.POS_Brand_Name, "", "", "", ""]);
+                data.push([row.POS_Brand_Name, "", "", "", "", ...derivedColumns.map(() => "")]);
             }
 
             data.push([
@@ -264,6 +289,9 @@ const StockValueRateMasterReport: React.FC = () => {
                 formatINR(row.Min_Rate),
                 formatINR(row.Rate),
                 formatINR(row.CL_Rate),
+                ...derivedColumns.map((d) =>
+                    Number((row as any)[d.id] ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })
+                ),
             ]);
         });
 
@@ -281,7 +309,12 @@ const StockValueRateMasterReport: React.FC = () => {
 
             <ReportFilterDrawer
                 open={drawerOpen}
-                onToggle={() => setDrawerOpen((p) => !p)}
+                onToggle={() =>
+                    setDrawerOpen((p) => {
+                        if (!p) setTempDerivedColumns(derivedColumns);
+                        return !p;
+                    })
+                }
                 onClose={() => setDrawerOpen(false)}
                 fromDate={columnFilters["Ledger_Date"]?.from || ""}
                 onFromDateChange={(v) =>
@@ -292,7 +325,10 @@ const StockValueRateMasterReport: React.FC = () => {
                         },
                     }))
                 }
-                onApply={() => setDrawerOpen(false)}
+                onApply={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    setDrawerOpen(false);
+                }}
             >
                 <FormControl sx={{ mb: 2, display: "block" }}>
                     <FormLabel sx={{ fontWeight: 600, color: "#1E3A8A", fontSize: "0.875rem", display: "block", mb: 0.5 }}>
@@ -314,7 +350,51 @@ const StockValueRateMasterReport: React.FC = () => {
                         />
                     </RadioGroup>
                 </FormControl>
+
+                <Button
+                    fullWidth
+                    size="small"
+                    variant="outlined"
+                    startIcon={<FunctionsIcon />}
+                    onClick={() => {
+                        setTempDerivedColumns(derivedColumns);
+                        setDrawerOpen(false);
+                        setFormulaDialogOpen(true);
+                    }}
+                    sx={{
+                        mt: 1,
+                        mb: 2,
+                        textTransform: "none",
+                        fontWeight: 700,
+                        fontSize: "0.78rem",
+                        color: "#1E3A8A",
+                        borderColor: "#1E3A8A",
+                        bgcolor: "#f8fafc",
+                        py: 0.9,
+                        "&:hover": { bgcolor: "#eff6ff", borderColor: "#1E3A8A" },
+                    }}
+                >
+                    Custom Formula Column
+                    {derivedColumns.length > 0 ? ` (${derivedColumns.length})` : ""}
+                </Button>
             </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={[
+                    { key: "Min_Rate", label: "Min Rate", isNumeric: true },
+                    { key: "Rate", label: "List Rate", isNumeric: true },
+                    { key: "CL_Rate", label: "COGS Rate", isNumeric: true },
+                ]}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={filteredData[0] || null}
+            />
 
             <AppLayout fullWidth>
                 <Box sx={{ mt: 1 }}>
@@ -408,6 +488,17 @@ const StockValueRateMasterReport: React.FC = () => {
                                                     onOpenFilter={(e) => openNumFilter(e, "CL_Rate")}
                                                 />
                                             </TableCell>
+                                            {derivedColumns.map((def) => (
+                                                <TableCell key={def.id} sx={{ color: "#fff" }} align="right">
+                                                    <SortableHeaderLabel
+                                                        label={def.name}
+                                                        columnKey={def.id}
+                                                        sortConfig={numSortConfig}
+                                                        onSort={handleNumSort}
+                                                        onOpenFilter={(e) => openNumFilter(e, def.id)}
+                                                    />
+                                                </TableCell>
+                                            ))}
                                         </TableRow>
                                     </TableHead>
 
@@ -429,7 +520,7 @@ const StockValueRateMasterReport: React.FC = () => {
                                                             }}
                                                         >
                                                             <TableCell
-                                                                colSpan={5}
+                                                                colSpan={5 + derivedColumns.length}
                                                                 sx={{
                                                                     fontWeight: 800,
                                                                     color: "#000000",
@@ -454,6 +545,12 @@ const StockValueRateMasterReport: React.FC = () => {
                                                         <TableCell align="right">{formatINR(row.Rate)}</TableCell>
 
                                                         <TableCell align="right">{formatINR(row.CL_Rate)}</TableCell>
+
+                                                        {derivedColumns.map((def) => (
+                                                            <TableCell key={def.id} align="right">
+                                                                {Number((row as any)[def.id] ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+                                                            </TableCell>
+                                                        ))}
                                                     </TableRow>
                                                 </React.Fragment>
                                             );
@@ -461,7 +558,7 @@ const StockValueRateMasterReport: React.FC = () => {
 
                                         {paginatedData.length === 0 && (
                                             <TableRow>
-                                                <TableCell colSpan={4} align="center">
+                                                <TableCell colSpan={5 + derivedColumns.length} align="center">
                                                     No Data Found
                                                 </TableCell>
                                             </TableRow>

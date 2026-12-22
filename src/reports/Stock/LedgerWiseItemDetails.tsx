@@ -122,6 +122,42 @@ const dedupeLedgerItemRows = (apiRows: any[]): any[] => {
     return Array.from(map.values());
 };
 
+const buildDefaultColumns = (sampleRow: Record<string, any>): ColumnConfig[] => {
+    const defaultSet = new Set(DEFAULT_COLUMNS.map(k => k.toLowerCase()));
+    const numericSet = new Set(NUMERIC_KEYS.map(k => k.toLowerCase()));
+
+    let baseCols: ColumnConfig[] = Object.keys(sampleRow).map((key, index) => ({
+        key,
+        label: key.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+        enabled: defaultSet.has(key.toLowerCase()),
+        isNumeric:
+            numericSet.has(key.toLowerCase()) ||
+            typeof sampleRow[key] === "number",
+        order: index,
+    }));
+
+    if (!baseCols.some(c => c.enabled)) {
+        const fallbackKeys = new Set([
+            "item_name",
+            "item_name_modified",
+            "product_name",
+            "total_qty",
+            "y1",
+            "m6",
+            "m2",
+            "lm",
+            "m3",
+            "m9",
+        ]);
+        baseCols = baseCols.map((c, idx) => ({
+            ...c,
+            enabled: fallbackKeys.has(c.key.toLowerCase()) || idx < 6,
+        }));
+    }
+
+    return baseCols;
+};
+
 const LedgerItemWiseDetails: React.FC = () => {
     const [searchParams] = useSearchParams();
     const Ledger_Id = Number(searchParams.get("ledgerId"));
@@ -144,8 +180,8 @@ const LedgerItemWiseDetails: React.FC = () => {
 
             return {
                 Date: {
-                    from: parsed.Date?.from || Fromdate || today,
-                    to: parsed.Date?.to || Todate || today
+                    from: Fromdate || parsed.Date?.from || today,
+                    to: Todate || parsed.Date?.to || today
                 },
                 columnFilters: parsed.columnFilters || {}
             };
@@ -180,7 +216,7 @@ const LedgerItemWiseDetails: React.FC = () => {
     const [loading, setLoading] = useState(false);
     const [retailerLoading, setRetailerLoading] = useState(false);
     const [selectedLedger, setSelectedLedger] = useState<number | string>(
-        Ledger_Id || ""
+        !isNaN(Ledger_Id) && Ledger_Id > 0 ? Ledger_Id : ""
     );
     const [stockFilter, setStockFilter] = useState<"hasValues" | "zero" | "all">("hasValues");
     const [templateConfig, setTemplateConfig] = useState<{
@@ -234,13 +270,7 @@ const LedgerItemWiseDetails: React.FC = () => {
                 setRows(apiRows);
 
                 if (apiRows.length) {
-                    const baseCols = Object.keys(apiRows[0]).map((key, index) => ({
-                        key,
-                        label: key.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-                        enabled: DEFAULT_COLUMNS.includes(key),
-                        isNumeric: NUMERIC_KEYS.includes(key),
-                        order: index
-                    }));
+                    const baseCols = buildDefaultColumns(apiRows[0]);
 
                     if (templateConfig?.abstract?.length) {
                         setColumns(
@@ -270,19 +300,43 @@ const LedgerItemWiseDetails: React.FC = () => {
     }, [selectedLedger, filters.Date.from, filters.Date.to]);
 
     useEffect(() => {
-        if (Ledger_Id) {
+        if (!isNaN(Ledger_Id) && Ledger_Id > 0) {
             setSelectedLedger(Number(Ledger_Id));
         }
     }, [Ledger_Id]);
 
     useEffect(() => {
+        if (!selectedLedger && Ledger_Name && retailerList.length > 0) {
+            const normalized = Ledger_Name.trim().toLowerCase();
+            const matched = retailerList.find(
+                r => String(r.Retailer_Name || "").trim().toLowerCase() === normalized
+            );
+            if (matched) {
+                setSelectedLedger(Number(matched.Retailer_Id));
+            }
+        }
+    }, [selectedLedger, Ledger_Name, retailerList]);
 
+    useEffect(() => {
         const ledgerId = Number(searchParams.get("ledgerId"));
+        const fromParam = searchParams.get("from");
+        const toParam = searchParams.get("to");
 
-        if (ledgerId && ledgerId !== selectedLedger) {
+        if (!isNaN(ledgerId) && ledgerId > 0 && ledgerId !== selectedLedger) {
             setSelectedLedger(ledgerId);
         }
 
+        if (fromParam || toParam) {
+            setFilters(prev => ({
+                ...prev,
+                Date: {
+                    from: fromParam || prev.Date.from,
+                    to: toParam || prev.Date.to
+                }
+            }));
+            if (fromParam) setTempFromDate(fromParam);
+            if (toParam) setTempToDate(toParam);
+        }
     }, [searchParams]);
 
     useEffect(() => {
@@ -291,6 +345,12 @@ const LedgerItemWiseDetails: React.FC = () => {
             JSON.stringify(filters)
         );
     }, [filters]);
+
+    useEffect(() => {
+        if (rows.length > 0 && columns.length === 0) {
+            setColumns(buildDefaultColumns(rows[0]));
+        }
+    }, [rows, columns.length]);
 
     /* ================= COLUMNS ================= */
 
@@ -472,8 +532,19 @@ const LedgerItemWiseDetails: React.FC = () => {
                 );
             }
 
-            setRows([]);
-            setColumns([]);
+            const baseCols: ColumnConfig[] = rows.length > 0
+                ? buildDefaultColumns(rows[0])
+                : columns;
+
+            setColumns(applyTemplateToColumns(baseCols, templateCols));
+
+            const grouped = templateCols
+                .filter((x: any) => Number(x.groupBy || 0) > 0)
+                .sort((a: any, b: any) => Number(a.groupBy) - Number(b.groupBy))
+                .map((x: any) => x.key);
+            setGroupBy(grouped);
+            setExpandedGroups([]);
+            setPage(1);
 
         } catch (err) {
             console.error(err);
@@ -490,26 +561,30 @@ const LedgerItemWiseDetails: React.FC = () => {
         templateCols: any[]
     ): ColumnConfig[] => {
 
-        const templateBased = templateCols.map(t => ({
-            key: t.key,
-            label: t.label || t.key,
-            enabled: t.enabled,
-            order: t.order ?? 0,
-            groupBy: t.groupBy ?? 0,
-            isNumeric: NUMERIC_KEYS.includes(t.key),
-        }));
+        const templateBased = templateCols.map(t => {
+            const tKey = t.key || t.Field_Name;
+            return {
+                key: tKey,
+                label: t.label || tKey,
+                enabled: t.enabled === true || Number(t.enabled) === 1,
+                order: t.order ?? 0,
+                groupBy: t.groupBy ?? 0,
+                isNumeric: NUMERIC_KEYS.includes(tKey),
+            };
+        });
 
         const merged = templateBased.map(col => {
-            const base = baseCols.find(b => b.key === col.key);
+            const base = baseCols.find(b => b.key.toLowerCase() === String(col.key).toLowerCase());
 
             return {
                 ...col,
+                key: base?.key ?? col.key,
                 isNumeric: base?.isNumeric ?? col.isNumeric,
             };
         });
 
         const missing = baseCols
-            .filter(b => !templateBased.some(t => t.key === b.key))
+            .filter(b => !templateBased.some(t => String(t.key).toLowerCase() === b.key.toLowerCase()))
             .map(b => ({
                 ...b,
                 enabled: false,
@@ -748,9 +823,12 @@ const LedgerItemWiseDetails: React.FC = () => {
                         // Reset stock filter
                         setStockFilter("hasValues");
 
-                        // Reset rows + columns
-                        setRows([]);
-                        setColumns([]);
+                        // Restore default columns while keeping loaded rows
+                        if (rows.length > 0) {
+                            setColumns(buildDefaultColumns(rows[0]));
+                        } else if (selectedTemplateId !== null) {
+                            setColumns([]);
+                        }
 
                         // Reset pagination
                         setPage(1);
@@ -922,19 +1000,24 @@ const LedgerItemWiseDetails: React.FC = () => {
                         </Typography>
                     </Box>
                 </Box>
-                {templateLoading && (
+                {(loading || templateLoading || (!selectedLedger && Boolean(Ledger_Name) && retailerLoading)) && (
                     <Box
                         sx={{
-                            position: "absolute",
+                            position: "fixed",
                             inset: 0,
-                            background: "rgba(255,255,255,.5)",
-                            zIndex: 10,
+                            background: "rgba(255,255,255,0.65)",
+                            zIndex: 1300,
                             display: "flex",
+                            flexDirection: "column",
                             alignItems: "center",
-                            justifyContent: "center"
+                            justifyContent: "center",
+                            gap: 1.5
                         }}
                     >
-                        <CircularProgress />
+                        <CircularProgress size={38} sx={{ color: "#1E3A8A" }} />
+                        <Typography variant="body2" sx={{ color: "#1E3A8A", fontWeight: 600 }}>
+                            Loading data...
+                        </Typography>
                     </Box>
                 )}
                 <Box sx={{ overflow: "auto", mt: 0.5 }}>

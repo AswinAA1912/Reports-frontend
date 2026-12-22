@@ -25,12 +25,17 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
+import FunctionsIcon from "@mui/icons-material/Functions";
 import dayjs from "dayjs";
 import { toast } from "react-toastify";
 import AppLayout, { useToggleMode } from "../../Layout/appLayout";
 import PageHeader from "../../Layout/PageHeader";
 import CommonPagination from "../../Components/CommonPagination";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
+import DerivedColumnBuilder, {
+    DerivedColumnDefinition,
+    evaluateDerivedFormula,
+} from "../../Components/DerivedColumnBuilder";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import { NumericalFilterMenu } from "../../Components/NumericalFilterMenu";
 import { SortableHeaderLabel } from "../../Components/SortableHeaderLabel";
@@ -488,6 +493,9 @@ const StockValueReport: React.FC = () => {
     const [toDate, setToDate] = useState(today);
     const [filterLevels, setFilterLevels] = useState<Record<number, any[]>>({});
     const [selectedFilters, setSelectedFilters] = useState<Record<string, any>>({});
+    const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
+    const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
     const [loading, setLoading] = useState(false);
     const [configLoaded, setConfigLoaded] = useState(false);
     const [selectedLevel2, setSelectedLevel2] = useState<string[]>([]);
@@ -747,12 +755,21 @@ const StockValueReport: React.FC = () => {
     /* ================= ENRICHED & FILTERED DATA ================= */
 
     const enrichedRawData = useMemo(() => {
-        return rawData.map((r) => ({
-            ...r,
-            Rate_Avg: Number((r as any).CL_Rate || 0),
-            Closing_Value: getClosingValue(r),
-        }));
-    }, [rawData]);
+        return rawData.map((r) => {
+            const base: Record<string, any> = {
+                ...r,
+                Rate_Avg: Number((r as any).CL_Rate || 0),
+                Closing_Value: getClosingValue(r),
+            };
+            if (derivedColumns.length > 0) {
+                const cache: Record<string, number> = {};
+                derivedColumns.forEach((def) => {
+                    base[def.id] = evaluateDerivedFormula(base, def, derivedColumns, cache);
+                });
+            }
+            return base as stockWiseReport;
+        });
+    }, [rawData, derivedColumns]);
 
     // Data before header name/range filters (used to populate filter option lists & min/max)
     const baseFilteredData = useMemo(() => {
@@ -781,6 +798,11 @@ const StockValueReport: React.FC = () => {
         );
     }, [baseFilteredData, nameFilter]);
 
+    const allNumericFilterKeys = useMemo(
+        () => [...NUMERIC_FILTER_KEYS, ...derivedColumns.map((d) => d.id)],
+        [derivedColumns]
+    );
+
     const {
         sortConfig: numSortConfig,
         setSortConfig: setNumSortConfig,
@@ -793,7 +815,7 @@ const StockValueReport: React.FC = () => {
         openFilter: openNumFilter,
         getMinMax,
         clearRangeFilter,
-    } = useNumericalFilter(nameFilteredData, NUMERIC_FILTER_KEYS);
+    } = useNumericalFilter(nameFilteredData, allNumericFilterKeys);
 
     const data = useMemo(() => {
         return filterStockValueRows(enrichedRawData, {
@@ -1121,21 +1143,24 @@ const StockValueReport: React.FC = () => {
                 { header: "Rate Avg", key: "RateAvg" },
                 { header: "Balance", key: "Balance" },
                 { header: "Closing Value", key: "ClosingValue" },
+                ...derivedColumns.map((d) => ({ header: d.name, key: d.id })),
             ];
 
-            const rows: any[] = [
-                {
-                    SNo: "",
-                    Name: "TOTAL",
-                    RateAvg: avgRate(data).toFixed(2),
-                    Balance: formatTotalQtyWithBag(sum(data, "Bal_Qty"), data, "Bal_Qty"),
-                    ClosingValue: sumClosingValue(data).toFixed(2),
-                },
-            ];
+            const totalObj: Record<string, any> = {
+                SNo: "",
+                Name: "TOTAL",
+                RateAvg: avgRate(data).toFixed(2),
+                Balance: formatTotalQtyWithBag(sum(data, "Bal_Qty"), data, "Bal_Qty"),
+                ClosingValue: sumClosingValue(data).toFixed(2),
+            };
+            derivedColumns.forEach((d) => {
+                totalObj[d.id] = sum(data, d.id as any).toFixed(2);
+            });
+            const rows: any[] = [totalObj];
 
             flattenedRows.forEach((row) => {
                 if (row.kind === "group") {
-                    rows.push({
+                    const gObj: Record<string, any> = {
                         SNo: "",
                         Name: `${"  ".repeat(row.depth)}${row.node.key}`,
                         RateAvg: row.rateAvg.toFixed(2),
@@ -1145,15 +1170,24 @@ const StockValueReport: React.FC = () => {
                             "Bal_Qty"
                         ),
                         ClosingValue: row.closingValue.toFixed(2),
+                    };
+                    derivedColumns.forEach((d) => {
+                        gObj[d.id] = sum(row.node.rows, d.id as any).toFixed(2);
                     });
+                    rows.push(gObj);
                 } else {
-                    rows.push({
+                    const iObj: Record<string, any> = {
                         SNo: row.serial,
                         Name: `${"  ".repeat(row.depth)}${row.item.stock_item_name || ""}`,
                         RateAvg: row.rate.toFixed(2),
                         Balance: formatQtyWithBag(row.balance, row.item),
                         ClosingValue: row.closingValue.toFixed(2),
+                    };
+                    derivedColumns.forEach((d) => {
+                        const val = Number((row.item as any)[d.id]);
+                        iObj[d.id] = !isNaN(val) ? val.toFixed(2) : "-";
                     });
+                    rows.push(iObj);
                 }
             });
 
@@ -1169,12 +1203,13 @@ const StockValueReport: React.FC = () => {
             { header: "Rate Avg", key: "Rate" },
             { header: "Closing", key: "Closing" },
             { header: "Closing Value", key: "ClosingValue" },
+            ...derivedColumns.map((d) => ({ header: d.name, key: d.id })),
         ];
 
         const rows = sortedFlatItems.map((r) => {
             const rate = Number((r as any).CL_Rate || 0);
             const closingQty = Number(r.Bal_Qty || 0);
-            return {
+            const rowObj: Record<string, any> = {
                 Item: r.stock_item_name,
                 Opening: Number(r.OB_Bal_Qty || 0).toFixed(2),
                 In: Number(r.Pur_Qty || 0).toFixed(2),
@@ -1183,6 +1218,11 @@ const StockValueReport: React.FC = () => {
                 Closing: closingQty.toFixed(2),
                 ClosingValue: (closingQty * rate).toFixed(2),
             };
+            derivedColumns.forEach((d) => {
+                const val = Number((r as any)[d.id]);
+                rowObj[d.id] = !isNaN(val) ? val.toFixed(2) : "-";
+            });
+            return rowObj;
         });
 
         return mapForExport(columns, rows);
@@ -1387,6 +1427,18 @@ const StockValueReport: React.FC = () => {
                                 alwaysShowArrow
                             />
                         </TableCell>
+                        {derivedColumns.map((col) => (
+                            <TableCell key={col.id} align="right">
+                                <SortableHeaderLabel
+                                    label={col.name}
+                                    columnKey={col.id}
+                                    sortConfig={numSortConfig}
+                                    onSort={handleNumSort}
+                                    onOpenFilter={(e) => openNumFilter(e, col.id)}
+                                    alwaysShowArrow
+                                />
+                            </TableCell>
+                        ))}
                     </TableRow>
                 </TableHead>
 
@@ -1411,6 +1463,11 @@ const StockValueReport: React.FC = () => {
                         <TableCell align="right">
                             {formatStockValueINR(totalClosingValue)}
                         </TableCell>
+                        {derivedColumns.map((col) => (
+                            <TableCell key={col.id} align="right">
+                                {sum(data, col.id as any).toFixed(2)}
+                            </TableCell>
+                        ))}
                     </TableRow>
 
                     {paginatedFlatItems.map((r, i) => {
@@ -1441,6 +1498,14 @@ const StockValueReport: React.FC = () => {
                                 <TableCell align="right">
                                     {formatStockValueINR(closingValue)}
                                 </TableCell>
+                                {derivedColumns.map((col) => {
+                                    const val = Number((r as any)[col.id]);
+                                    return (
+                                        <TableCell key={col.id} align="right">
+                                            {!isNaN(val) ? val.toFixed(2) : "-"}
+                                        </TableCell>
+                                    );
+                                })}
                             </TableRow>
                         );
                     })}
@@ -1511,6 +1576,43 @@ const StockValueReport: React.FC = () => {
                     await loadData();
                     setDrawerOpen(false);
                 }}
+            >
+                <Box sx={{ mt: 2 }}>
+                    <Button
+                        variant="outlined"
+                        size="small"
+                        fullWidth
+                        startIcon={<FunctionsIcon />}
+                        onClick={() => {
+                            setTempDerivedColumns(derivedColumns);
+                            setDrawerOpen(false);
+                            setFormulaDialogOpen(true);
+                        }}
+                        sx={{ textTransform: "none", fontWeight: 600 }}
+                    >
+                        Custom Formula Column
+                    </Button>
+                </Box>
+            </ReportFilterDrawer>
+
+            <DerivedColumnBuilder
+                hideTrigger
+                open={formulaDialogOpen}
+                onClose={() => {
+                    setDerivedColumns(tempDerivedColumns);
+                    setFormulaDialogOpen(false);
+                }}
+                availableColumns={[
+                    { key: "OB_Bal_Qty", label: "Opening" },
+                    { key: "Pur_Qty", label: "In" },
+                    { key: "Sal_Qty", label: "Out" },
+                    { key: "Rate_Avg", label: "Rate Avg" },
+                    { key: "Bal_Qty", label: "Balance" },
+                    { key: "Closing_Value", label: "Closing Value" },
+                ]}
+                derivedColumns={tempDerivedColumns}
+                onChangeDerivedColumns={setTempDerivedColumns}
+                sampleRow={enrichedRawData[0]}
             />
 
             <AppLayout fullWidth>
@@ -1699,6 +1801,18 @@ const StockValueReport: React.FC = () => {
                                                 alwaysShowArrow
                                             />
                                         </TableCell>
+                                        {derivedColumns.map((col) => (
+                                            <TableCell key={col.id} align="right">
+                                                <SortableHeaderLabel
+                                                    label={col.name}
+                                                    columnKey={col.id}
+                                                    sortConfig={numSortConfig}
+                                                    onSort={handleNumSort}
+                                                    onOpenFilter={(e) => openNumFilter(e, col.id)}
+                                                    alwaysShowArrow
+                                                />
+                                            </TableCell>
+                                        ))}
                                     </TableRow>
                                 </TableHead>
 
@@ -1733,12 +1847,17 @@ const StockValueReport: React.FC = () => {
                                         <TableCell align="right">
                                             {formatStockValueINR(sumClosingValue(data))}
                                         </TableCell>
+                                        {derivedColumns.map((col) => (
+                                            <TableCell key={col.id} align="right">
+                                                {sum(data, col.id as any).toFixed(2)}
+                                            </TableCell>
+                                        ))}
                                     </TableRow>
 
                                     {paginatedGroupedRows.length === 0 ? (
                                         <TableRow>
                                             <TableCell
-                                                colSpan={5}
+                                                colSpan={5 + derivedColumns.length}
                                                 align="center"
                                                 sx={{ py: 4, color: "#64748B" }}
                                             >
@@ -1895,6 +2014,19 @@ const StockValueReport: React.FC = () => {
                                                         >
                                                             {formatStockValueINR(row.closingValue)}
                                                         </TableCell>
+                                                        {derivedColumns.map((col) => (
+                                                            <TableCell
+                                                                key={col.id}
+                                                                align="right"
+                                                                sx={{
+                                                                    fontWeight: 600,
+                                                                    py: 0.7,
+                                                                    fontSize: "0.82rem",
+                                                                }}
+                                                            >
+                                                                {sum(row.node.rows, col.id as any).toFixed(2)}
+                                                            </TableCell>
+                                                        ))}
                                                     </TableRow>
                                                 );
                                             }
@@ -1970,6 +2102,22 @@ const StockValueReport: React.FC = () => {
                                                     >
                                                         {formatStockValueINR(row.closingValue)}
                                                     </TableCell>
+                                                    {derivedColumns.map((col) => {
+                                                        const val = Number((row.item as any)[col.id]);
+                                                        return (
+                                                            <TableCell
+                                                                key={col.id}
+                                                                align="right"
+                                                                sx={{
+                                                                    py: 0.6,
+                                                                    fontSize: "0.81rem",
+                                                                    fontWeight: 600,
+                                                                }}
+                                                            >
+                                                                {!isNaN(val) ? val.toFixed(2) : "-"}
+                                                            </TableCell>
+                                                        );
+                                                    })}
                                                 </TableRow>
                                             );
                                         })

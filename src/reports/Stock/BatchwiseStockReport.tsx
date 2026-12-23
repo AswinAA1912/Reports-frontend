@@ -18,6 +18,7 @@ import {
     Dialog,
     DialogTitle,
     DialogContent,
+    DialogActions,
     IconButton,
     Chip,
     Tooltip,
@@ -25,16 +26,42 @@ import {
     TextField,
     Button,
     Autocomplete,
+    Menu,
+    MenuItem,
+    Switch,
+    Checkbox,
 } from "@mui/material";
 import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import CalendarMonthIcon from "@mui/icons-material/CalendarMonth";
 import CloseIcon from "@mui/icons-material/Close";
+import SettingsIcon from "@mui/icons-material/Settings";
+import GroupWorkIcon from "@mui/icons-material/GroupWork";
+import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import {
+    DndContext,
+    closestCenter,
+    PointerSensor,
+    useSensor,
+    useSensors,
+} from "@dnd-kit/core";
+import {
+    SortableContext,
+    verticalListSortingStrategy,
+    useSortable,
+    arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { toast } from "react-toastify";
 import dayjs from "dayjs";
 import AppLayout, { useToggleMode } from "../../Layout/appLayout";
 import PageHeader from "../../Layout/PageHeader";
 import CommonPagination from "../../Components/CommonPagination";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
+import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import { exportToPDF } from "../../utils/exportToPDF";
 import { exportToExcel } from "../../utils/exportToExcel";
 import {
@@ -69,6 +96,93 @@ const isValidBatch = (b: any): boolean => {
     return true;
 };
 
+type ColumnConfig = {
+    key: string;
+    label: string;
+    enabled: boolean;
+    isNumeric?: boolean;
+    order: number;
+    groupBy?: number;
+};
+
+const DEFAULT_BATCH_COLUMNS: ColumnConfig[] = [
+    { key: "itemName", label: "Item Name", enabled: true, isNumeric: false, order: 0 },
+    { key: "batch", label: "Batch", enabled: true, isNumeric: false, order: 1 },
+    { key: "ob", label: "OB", enabled: true, isNumeric: true, order: 2 },
+    { key: "inQty", label: "IN", enabled: true, isNumeric: true, order: 3 },
+    { key: "outQty", label: "OUT", enabled: true, isNumeric: true, order: 4 },
+    { key: "cls", label: "CLS", enabled: true, isNumeric: true, order: 5 },
+];
+
+const KNOWN_NUMERIC_KEYS = new Set([
+    "ob",
+    "inQty",
+    "outQty",
+    "cls",
+    "OB_Act_Qty",
+    "OB_Bal_Qty",
+    "IN_Act_Qty",
+    "IN_Qty",
+    "OUT_Act_Qty",
+    "OUT_Qty",
+    "Act_Bal_Qty",
+    "Bal_Qty",
+]);
+
+const HIDDEN_RAW_DUPLICATE_KEYS = new Set([
+    "stock_item_name",
+    "Batch_No",
+    "id",
+    "rawBatch",
+    "rawItem",
+]);
+
+const SortableColumnRow: React.FC<{
+    column: ColumnConfig;
+    onToggle: (key: string) => void;
+}> = ({ column, onToggle }) => {
+    const {
+        attributes,
+        listeners,
+        setNodeRef,
+        transform,
+        transition,
+    } = useSortable({ id: column.key });
+
+    const style = {
+        transform: CSS.Transform.toString(transform),
+        transition,
+    };
+
+    return (
+        <Box
+            ref={setNodeRef}
+            style={style}
+            sx={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                px: 1.5,
+                py: 0.6,
+                borderBottom: "1px solid #f1f5f9",
+                bgcolor: "#fff",
+            }}
+        >
+            <Box display="flex" alignItems="center" gap={1}>
+                <IconButton size="small" {...attributes} {...listeners} sx={{ cursor: "grab" }}>
+                    <DragIndicatorIcon fontSize="small" sx={{ color: "#94a3b8" }} />
+                </IconButton>
+                <Typography fontSize={13}>{column.label}</Typography>
+            </Box>
+            <Switch
+                size="small"
+                checked={column.enabled}
+                onChange={() => onToggle(column.key)}
+            />
+        </Box>
+    );
+};
+
 const BatchwiseStockReport: React.FC = () => {
     const today = dayjs().format("YYYY-MM-DD");
     const { toggleMode, setToggleMode } = useToggleMode();
@@ -98,11 +212,30 @@ const BatchwiseStockReport: React.FC = () => {
     const [dataScope, setDataScope] = useState<"all" | "batch">("batch");
     const [tempDataScope, setTempDataScope] = useState<"all" | "batch">("batch");
 
-    // Header Filter states for Item Name and Batch
+    // Header Filter states
     const [filterAnchor, setFilterAnchor] = useState<null | HTMLElement>(null);
-    const [activeFilterColumn, setActiveFilterColumn] = useState<"itemName" | "batch" | null>(null);
-    const [selectedItemNames, setSelectedItemNames] = useState<string[] | undefined>(undefined);
-    const [selectedBatches, setSelectedBatches] = useState<string[] | undefined>(undefined);
+    const [activeFilterColumn, setActiveFilterColumn] = useState<string | null>(null);
+    const [columnFilters, setColumnFilters] = useState<Record<string, string[] | undefined>>({});
+
+    // Column Settings, GroupBy & Save Template states
+    const [columns, setColumns] = useState<ColumnConfig[]>(DEFAULT_BATCH_COLUMNS);
+    const [settingsAnchor, setSettingsAnchor] = useState<null | HTMLElement>(null);
+    const [groupDialogOpen, setGroupDialogOpen] = useState(false);
+    const [grouping, setGrouping] = useState<string[]>([]);
+    const [pendingGrouping, setPendingGrouping] = useState<string[]>([]);
+    const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+    const [expandedLevels, setExpandedLevels] = useState<number[]>([]);
+
+    const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
+    const [templateLoading, setTemplateLoading] = useState(false);
+    const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+    const [reportName, setReportName] = useState("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState(false);
+    const [parentReportName, setParentReportName] = useState("BATCHWISE STOCK REPORT");
+
+    const sensors = useSensors(
+        useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+    );
 
     // Pagination
     const [page, setPage] = useState(1);
@@ -173,7 +306,45 @@ const BatchwiseStockReport: React.FC = () => {
             }
 
             const data = res.data?.data || (Array.isArray(res.data) ? res.data : []);
-            setRawRows(Array.isArray(data) ? data : []);
+            const rowsArr = Array.isArray(data) ? data : [];
+            setRawRows(rowsArr);
+
+            if (rowsArr.length > 0) {
+                setColumns((prev) => {
+                    const existingKeys = new Set(prev.map((c) => c.key));
+                    const next = [...prev];
+                    let orderIdx = next.length;
+
+                    // Ensure godownName is available as a disabled column if not present
+                    if (!existingKeys.has("godownName")) {
+                        next.push({
+                            key: "godownName",
+                            label: "Godown Name",
+                            enabled: false,
+                            isNumeric: false,
+                            order: orderIdx++,
+                        });
+                        existingKeys.add("godownName");
+                    }
+
+                    Object.keys(rowsArr[0]).forEach((k) => {
+                        if (HIDDEN_RAW_DUPLICATE_KEYS.has(k) || existingKeys.has(k)) return;
+                        const isNum =
+                            KNOWN_NUMERIC_KEYS.has(k) ||
+                            typeof rowsArr[0][k] === "number";
+                        next.push({
+                            key: k,
+                            label: k.replace(/_/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()),
+                            enabled: false,
+                            isNumeric: isNum,
+                            order: orderIdx++,
+                        });
+                        existingKeys.add(k);
+                    });
+                    return next;
+                });
+            }
+
             setPage(1);
         } catch (err) {
             console.error("Error fetching batch stock report:", err);
@@ -229,11 +400,12 @@ const BatchwiseStockReport: React.FC = () => {
                 : "—";
 
             return {
+                ...item,
                 id: `${item.Product_Id}-${item.Batch_No ?? "null"}-${idx}`,
                 productId: item.Product_Id,
                 rawBatch: item.Batch_No,
                 godownId: item.Godown_Id,
-                godownName: item.Godown_Name,
+                godownName: item.Godown_Name || "—",
                 itemName: item.stock_item_name || "—",
                 batch: batchLabel,
                 ob,
@@ -245,59 +417,292 @@ const BatchwiseStockReport: React.FC = () => {
         });
     }, [rawRows, qtyMode, dataScope]);
 
-    /* ================= FILTERED ROWS (ITEM NAME & BATCH HEADER FILTERS) ================= */
+    const enabledColumns = useMemo(
+        () => [...columns].filter((c) => c.enabled).sort((a, b) => a.order - b.order),
+        [columns]
+    );
+
+    /* ================= FILTERED ROWS (HEADER FILTERS) ================= */
     const filteredRows = useMemo(() => {
-        return processedRows.filter((row) => {
-            if (selectedItemNames && selectedItemNames.length > 0) {
-                if (!selectedItemNames.includes(row.itemName)) return false;
+        const activeEntries = Object.entries(columnFilters).filter(
+            ([, vals]) => Array.isArray(vals)
+        );
+        if (activeEntries.length === 0) return processedRows;
+
+        return processedRows.filter((row: any) =>
+            activeEntries.every(([key, vals]) => {
+                const cellVal = String(row[key] ?? "").trim();
+                return vals!.some(
+                    (v) => String(v).trim().toLowerCase() === cellVal.toLowerCase()
+                );
+            })
+        );
+    }, [processedRows, columnFilters]);
+
+    /* ================= GROUPING LOGIC ================= */
+    const buildGroupedData = useCallback(
+        (rowsList: any[], level: number, parentKey = ""): any[] => {
+            const groupKey = grouping[level];
+            if (!groupKey) return rowsList;
+
+            const map = new Map<string, any[]>();
+            for (const row of rowsList) {
+                const rawVal = row[groupKey];
+                const value =
+                    rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== ""
+                        ? String(rawVal).trim()
+                        : "Others";
+                if (!map.has(value)) map.set(value, []);
+                map.get(value)!.push(row);
             }
-            if (selectedBatches && selectedBatches.length > 0) {
-                if (!selectedBatches.includes(row.batch)) return false;
+
+            return Array.from(map.entries())
+                .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))
+                .map(([value, gRows]) => ({
+                    __group: true,
+                    __key: `${parentKey}${groupKey}:${value}`,
+                    __value: value,
+                    __level: level,
+                    __rows: gRows,
+                }));
+        },
+        [grouping]
+    );
+
+    const groupedRows = useMemo(() => {
+        if (!grouping.length) return filteredRows;
+        return buildGroupedData(filteredRows, 0);
+    }, [filteredRows, grouping, buildGroupedData]);
+
+    const collectGroupKeysAtLevel = (
+        list: any[],
+        targetLevel: number,
+        out: string[] = []
+    ): string[] => {
+        for (const r of list) {
+            if (!r.__group) continue;
+            if (r.__level === targetLevel) {
+                out.push(r.__key);
+            } else if (r.__level < targetLevel) {
+                const children = buildGroupedData(r.__rows, r.__level + 1, `${r.__key} > `);
+                collectGroupKeysAtLevel(children, targetLevel, out);
             }
-            return true;
+        }
+        return out;
+    };
+
+    const handleToggleGroupLevel = (level: number, currentlyExpanded: boolean) => {
+        const levelKeys = collectGroupKeysAtLevel(groupedRows, level);
+        const nextExpanded = !currentlyExpanded;
+        setExpandedLevels((prev) =>
+            nextExpanded
+                ? prev.includes(level) ? prev : [...prev, level]
+                : prev.filter((l) => l !== level)
+        );
+        setExpandedKeys((prev) => {
+            if (nextExpanded) {
+                const set = new Set(prev);
+                levelKeys.forEach((k) => set.add(k));
+                return Array.from(set);
+            }
+            const removeSet = new Set(levelKeys);
+            return prev.filter((k) => !removeSet.has(k));
         });
-    }, [processedRows, selectedItemNames, selectedBatches]);
+    };
 
-    /* ================= OPTIONS FOR HEADER FILTERS ================= */
-    const itemNameOptions = useMemo(() => {
-        const unique = Array.from(new Set(processedRows.map((r) => r.itemName))).filter(Boolean);
-        unique.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-        return unique;
-    }, [processedRows]);
+    const flattenRows = (list: any[]): any[] => {
+        const result: any[] = [];
+        const walk = (items: any[]) => {
+            for (const r of items) {
+                result.push(r);
+                if (r.__group && (expandedLevels.includes(r.__level) || expandedKeys.includes(r.__key))) {
+                    const children = buildGroupedData(r.__rows, r.__level + 1, `${r.__key} > `);
+                    walk(children);
+                }
+            }
+        };
+        walk(list);
+        return result;
+    };
 
-    const batchOptions = useMemo(() => {
-        const unique = Array.from(new Set(processedRows.map((r) => r.batch))).filter(Boolean);
-        unique.sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-        return unique;
-    }, [processedRows]);
+    const paginatedSourceRows = useMemo(() => {
+        return grouping.length ? flattenRows(groupedRows) : filteredRows;
+    }, [groupedRows, filteredRows, grouping, expandedKeys, expandedLevels]);
 
     /* ================= TOTALS ================= */
-    const totals = useMemo(() => {
-        let totalOB = 0;
-        let totalIN = 0;
-        let totalOUT = 0;
-        let totalCLS = 0;
-
-        filteredRows.forEach((r) => {
-            totalOB += r.ob;
-            totalIN += r.inQty;
-            totalOUT += r.outQty;
-            totalCLS += r.cls;
-        });
-
-        return {
-            totalOB,
-            totalIN,
-            totalOUT,
-            totalCLS,
-        };
-    }, [filteredRows]);
+    const getColumnTotal = useCallback(
+        (key: string, rowsList: any[] = filteredRows): number => {
+            return rowsList.reduce((sum, r) => sum + parseNum(r[key]), 0);
+        },
+        [filteredRows]
+    );
 
     /* ================= PAGINATION ================= */
     const paginatedRows = useMemo(() => {
         const start = (page - 1) * rowsPerPage;
-        return filteredRows.slice(start, start + rowsPerPage);
-    }, [filteredRows, page, rowsPerPage]);
+        return paginatedSourceRows.slice(start, start + rowsPerPage);
+    }, [paginatedSourceRows, page, rowsPerPage]);
+
+    /* ================= COLUMN SETTINGS & TEMPLATE HANDLERS ================= */
+    const handleDragEnd = (event: any) => {
+        const { active, over } = event;
+        if (!over || active.id === over.id) return;
+        setColumns((prev) => {
+            const oldIndex = prev.findIndex((c) => c.key === active.id);
+            const newIndex = prev.findIndex((c) => c.key === over.id);
+            return arrayMove(prev, oldIndex, newIndex).map((c, idx) => ({ ...c, order: idx }));
+        });
+    };
+
+    const handleToggleColumn = (key: string) => {
+        setColumns((prev) =>
+            prev.map((c) => (c.key === key ? { ...c, enabled: !c.enabled } : c))
+        );
+    };
+
+    const applyTemplateToColumns = (baseCols: ColumnConfig[], templateCols: any[]): ColumnConfig[] => {
+        const mapped = templateCols.map((t: any, idx: number) => ({
+            key: t.key || t.Field_Name,
+            label: t.label || t.key || t.Field_Name,
+            enabled: t.enabled === true || Number(t.enabled) === 1,
+            order: t.order ?? idx,
+            groupBy: t.groupBy ?? 0,
+            isNumeric: KNOWN_NUMERIC_KEYS.has(t.key || t.Field_Name) || Boolean(t.isNumeric),
+        }));
+
+        const mappedKeys = new Set(mapped.map((m) => m.key));
+        const missing = baseCols
+            .filter((b) => !mappedKeys.has(b.key))
+            .map((b, i) => ({ ...b, enabled: false, order: mapped.length + i }));
+
+        return [...mapped, ...missing];
+    };
+
+    const handleResetSettings = () => {
+        setSelectedTemplateId(null);
+        setReportName("");
+        setIsMobileTemplate(false);
+        setGrouping([]);
+        setPendingGrouping([]);
+        setExpandedKeys([]);
+        setExpandedLevels([]);
+        setColumnFilters({});
+        setColumns((prev) => {
+            const defaultKeys = new Set(DEFAULT_BATCH_COLUMNS.map((d) => d.key));
+            return prev.map((c) => {
+                const def = DEFAULT_BATCH_COLUMNS.find((d) => d.key === c.key);
+                return {
+                    ...c,
+                    enabled: defaultKeys.has(c.key),
+                    order: def ? def.order : c.order,
+                    groupBy: 0,
+                };
+            });
+        });
+    };
+
+    const loadTemplate = async (reportId: number) => {
+        try {
+            setTemplateLoading(true);
+            setSelectedTemplateId(reportId);
+            const res = await SettingsService.getReportEditData({
+                reportId,
+                typeId: 1,
+            });
+            const templateCols = res.data?.data?.columns || [];
+            const reportInfo = res.data?.data?.reportInfo;
+
+            setColumns((cols) => applyTemplateToColumns(cols, templateCols));
+            const autoGroups = templateCols
+                .filter((c: any) => Number(c.groupBy || 0) > 0 && (c.enabled === true || Number(c.enabled) === 1))
+                .sort((a: any, b: any) => Number(a.groupBy) - Number(b.groupBy))
+                .map((c: any) => c.key);
+
+            setGrouping(autoGroups);
+            setPendingGrouping(autoGroups);
+            setExpandedKeys([]);
+            setExpandedLevels([]);
+
+            if (reportInfo?.Report_Name) setReportName(reportInfo.Report_Name);
+            if (reportInfo) {
+                setIsMobileTemplate(
+                    reportInfo.Mobile === 1 ||
+                    reportInfo.Mobile === true ||
+                    reportInfo.mobile === 1 ||
+                    reportInfo.mobile === true
+                );
+            }
+        } catch (err) {
+            console.error("Failed to load template:", err);
+            toast.error("Failed to load template ❌");
+        } finally {
+            setTemplateLoading(false);
+        }
+    };
+
+    const handleReportChange = (template: any) => {
+        if (!template || !template.Report_Id) {
+            handleResetSettings();
+            return;
+        }
+        setIsMobileTemplate(
+            template.Mobile === 1 ||
+            template.Mobile === true ||
+            template.mobile === 1 ||
+            template.mobile === true
+        );
+        loadTemplate(Number(template.Report_Id));
+    };
+
+    const handleQuickSave = async () => {
+        try {
+            if (!reportName.trim()) {
+                toast.error("Enter Report Name");
+                return;
+            }
+            const userData = JSON.parse(localStorage.getItem("user") || "{}");
+            const createdBy = userData.id || 1;
+            const payload = columns.map((c) => ({
+                key: c.key,
+                label: c.label,
+                order: c.order,
+                groupBy: grouping.includes(c.key) ? grouping.indexOf(c.key) + 1 : 0,
+                enabled: c.enabled,
+                isNumeric: c.isNumeric,
+            }));
+
+            if (selectedTemplateId) {
+                await SettingsService.updateReport({
+                    reportId: selectedTemplateId,
+                    typeId: 1,
+                    reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
+                    columns: payload,
+                });
+                toast.success("Template Updated Successfully ✅");
+            } else {
+                await SettingsService.saveReportSettings({
+                    reportName: reportName.trim(),
+                    parentReport: resolveCanonicalParentName(window.location.pathname, parentReportName),
+                    abstractSP: "Batchwise_Stock_Report",
+                    expandedSP: "Batchwise_Stock_Report_Godown",
+                    abstractColumns: payload,
+                    expandedColumns: payload,
+                    createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
+                });
+                toast.success("Template Saved Successfully ✅");
+            }
+
+            setSaveDialogOpen(false);
+            setTimeout(() => {
+                window.location.reload();
+            }, 500);
+        } catch (err) {
+            console.error("Save template failed:", err);
+            toast.error("Save Failed ❌");
+        }
+    };
 
     /* ================= POPUP BATCH DETAILS FETCH ================= */
     const loadBatchTransactions = useCallback(
@@ -469,142 +874,120 @@ const BatchwiseStockReport: React.FC = () => {
 
     const handleExportExcel = () => {
         const isExp = isExpanded;
-        const headers = isExp
-            ? ["S.No", "Godown Name", "Item Name", "Batch", "OB", "IN", "OUT", "CLS"]
-            : ["S.No", "Item Name", "Batch", "OB", "IN", "OUT", "CLS"];
+        const headers = ["S.No", ...enabledColumns.map((c) => c.label)];
+        let serial = 1;
 
-        const exportData = filteredRows.map((row, index) => {
-            if (isExp) {
+        const exportData = paginatedSourceRows.map((row: any) => {
+            if (row.__group) {
+                const groupColKey = grouping[row.__level];
                 return [
-                    index + 1,
-                    currentGodownName || row.godownName || "—",
-                    row.itemName,
-                    row.batch,
-                    row.ob,
-                    row.inQty,
-                    row.outQty,
-                    row.cls,
+                    "",
+                    ...enabledColumns.map((c) => {
+                        if (c.key === groupColKey) return row.__value;
+                        if (c.isNumeric) return getColumnTotal(c.key, row.__rows);
+                        return "";
+                    }),
                 ];
             }
             return [
-                index + 1,
-                row.itemName,
-                row.batch,
-                row.ob,
-                row.inQty,
-                row.outQty,
-                row.cls,
+                serial++,
+                ...enabledColumns.map((c) => (c.isNumeric ? parseNum(row[c.key]) : (row[c.key] ?? "—"))),
             ];
         });
 
-        if (isExp) {
-            exportData.push([
-                "",
-                "",
-                "TOTAL",
-                "",
-                totals.totalOB,
-                totals.totalIN,
-                totals.totalOUT,
-                totals.totalCLS,
-            ]);
-        } else {
-            exportData.push([
-                "",
-                "TOTAL",
-                "",
-                totals.totalOB,
-                totals.totalIN,
-                totals.totalOUT,
-                totals.totalCLS,
-            ]);
-        }
+        exportData.push([
+            "TOTAL",
+            ...enabledColumns.map((c) => (c.isNumeric ? getColumnTotal(c.key) : "")),
+        ]);
 
         const fileName = isExp
             ? `Batchwise_Stock_Report_Expanded_${currentGodownName ? currentGodownName.replace(/[^a-zA-Z0-9_-]/g, "_") + "_" : ""}${fromDate}_to_${toDate}`
             : `Batchwise_Stock_Report_Abstract_${fromDate}_to_${toDate}`;
 
-        exportToExcel(
-            fileName,
-            headers,
-            exportData
-        );
+        exportToExcel(fileName, headers, exportData);
     };
 
     const handleExportPDF = () => {
         const isExp = isExpanded;
-        const headers = isExp
-            ? ["S.No", "Godown Name", "Item Name", "Batch", "OB", "IN", "OUT", "CLS"]
-            : ["S.No", "Item Name", "Batch", "OB", "IN", "OUT", "CLS"];
+        const headers = ["S.No", ...enabledColumns.map((c) => c.label)];
+        let serial = 1;
 
-        const exportData = filteredRows.map((row, index) => {
-            if (isExp) {
+        const exportData = paginatedSourceRows.map((row: any) => {
+            if (row.__group) {
+                const groupColKey = grouping[row.__level];
                 return [
-                    index + 1,
-                    currentGodownName || row.godownName || "—",
-                    row.itemName,
-                    row.batch,
-                    formatNumber(row.ob),
-                    formatNumber(row.inQty),
-                    formatNumber(row.outQty),
-                    formatNumber(row.cls),
+                    "",
+                    ...enabledColumns.map((c) => {
+                        if (c.key === groupColKey) return String(row.__value);
+                        if (c.isNumeric) return formatNumber(getColumnTotal(c.key, row.__rows));
+                        return "";
+                    }),
                 ];
             }
             return [
-                index + 1,
-                row.itemName,
-                row.batch,
-                formatNumber(row.ob),
-                formatNumber(row.inQty),
-                formatNumber(row.outQty),
-                formatNumber(row.cls),
+                serial++,
+                ...enabledColumns.map((c) =>
+                    c.isNumeric ? formatNumber(parseNum(row[c.key])) : String(row[c.key] ?? "—")
+                ),
             ];
         });
 
-        if (isExp) {
-            exportData.push([
-                "",
-                "",
-                "TOTAL",
-                "",
-                formatNumber(totals.totalOB),
-                formatNumber(totals.totalIN),
-                formatNumber(totals.totalOUT),
-                formatNumber(totals.totalCLS),
-            ]);
-        } else {
-            exportData.push([
-                "",
-                "TOTAL",
-                "",
-                formatNumber(totals.totalOB),
-                formatNumber(totals.totalIN),
-                formatNumber(totals.totalOUT),
-                formatNumber(totals.totalCLS),
-            ]);
-        }
+        exportData.push([
+            "TOTAL",
+            ...enabledColumns.map((c) => (c.isNumeric ? formatNumber(getColumnTotal(c.key)) : "")),
+        ]);
 
         const title = isExp
             ? `Batchwise Stock Report (Expanded - ${currentGodownName || "Godown Wise"}) (${fromDate} to ${toDate})`
             : `Batchwise Stock Report (Abstract) (${fromDate} to ${toDate})`;
 
-        exportToPDF(
-            title,
-            headers,
-            exportData
-        );
+        exportToPDF(title, headers, exportData);
     };
 
     return (
         <>
             <PageHeader
-                parentReportName="BATCHWISE STOCK REPORT"
+                parentReportName={parentReportName}
+                onReportChange={handleReportChange}
+                onQuickSave={(parentName) => {
+                    setParentReportName(parentName || "BATCHWISE STOCK REPORT");
+                    if (!selectedTemplateId) {
+                        setReportName("");
+                        setIsMobileTemplate(false);
+                    }
+                    setSaveDialogOpen(true);
+                }}
                 toggleMode={toggleMode}
                 onToggleChange={setToggleMode}
                 abstractLabel="Abstract"
                 expandedLabel="Expanded"
                 onExportExcel={handleExportExcel}
                 onExportPDF={handleExportPDF}
+                settingsSlot={
+                    <Box display="flex" gap={1}>
+                        <Tooltip title="Group By">
+                            <IconButton
+                                size="small"
+                                onClick={() => {
+                                    setPendingGrouping(grouping);
+                                    setGroupDialogOpen(true);
+                                }}
+                                sx={{ height: 24, width: 24, backgroundColor: "#fff", borderRadius: 0.5 }}
+                            >
+                                <GroupWorkIcon fontSize="small" />
+                            </IconButton>
+                        </Tooltip>
+                        <Tooltip title="Column Settings">
+                            <IconButton
+                                size="small"
+                                onClick={(e) => setSettingsAnchor(e.currentTarget)}
+                                sx={{ height: 24, width: 24, backgroundColor: "#fff", borderRadius: 0.5 }}
+                            >
+                                <SettingsIcon fontSize="small" />
+                            </IconButton>
+                        </Tooltip>
+                    </Box>
+                }
             />
 
             <ReportFilterDrawer
@@ -825,69 +1208,38 @@ const BatchwiseStockReport: React.FC = () => {
                                         }}
                                     >
                                         <TableRow>
-                                            <TableCell
-                                                sx={{ width: 60, textAlign: "center" }}
-                                            >
+                                            <TableCell sx={{ width: 60, textAlign: "center" }}>
                                                 S.No
                                             </TableCell>
-                                            <TableCell
-                                                sx={{ minWidth: 260, cursor: "pointer" }}
-                                                onClick={(e) => {
-                                                    setFilterAnchor(e.currentTarget);
-                                                    setActiveFilterColumn("itemName");
-                                                }}
-                                            >
-                                                <Box display="flex" alignItems="center" justifyContent="space-between">
-                                                    <span>Item Name</span>
-                                                    {selectedItemNames !== undefined && (
-                                                        <FilterAltIcon
-                                                            fontSize="small"
-                                                            sx={{ color: "#FDE047", ml: 0.5, fontSize: 16 }}
-                                                        />
-                                                    )}
-                                                </Box>
-                                            </TableCell>
-                                            <TableCell
-                                                sx={{ minWidth: 140, cursor: "pointer" }}
-                                                onClick={(e) => {
-                                                    setFilterAnchor(e.currentTarget);
-                                                    setActiveFilterColumn("batch");
-                                                }}
-                                            >
-                                                <Box display="flex" alignItems="center" justifyContent="space-between">
-                                                    <span>Batch</span>
-                                                    {selectedBatches !== undefined && (
-                                                        <FilterAltIcon
-                                                            fontSize="small"
-                                                            sx={{ color: "#FDE047", ml: 0.5, fontSize: 16 }}
-                                                        />
-                                                    )}
-                                                </Box>
-                                            </TableCell>
-                                            <TableCell
-                                                align="right"
-                                                sx={{ minWidth: 100 }}
-                                            >
-                                                OB
-                                            </TableCell>
-                                            <TableCell
-                                                align="right"
-                                                sx={{ minWidth: 100 }}
-                                            >
-                                                IN
-                                            </TableCell>
-                                            <TableCell
-                                                align="right"
-                                                sx={{ minWidth: 100 }}
-                                            >
-                                                OUT
-                                            </TableCell>
-                                            <TableCell
-                                                align="right"
-                                                sx={{ minWidth: 110 }}
-                                            >
-                                                CLS
-                                            </TableCell>
+                                            {enabledColumns.map((col) => (
+                                                <TableCell
+                                                    key={col.key}
+                                                    align={col.isNumeric ? "right" : "left"}
+                                                    sx={{
+                                                        minWidth: col.key === "itemName" ? 260 : col.isNumeric ? 100 : 140,
+                                                        cursor: col.isNumeric ? "default" : "pointer",
+                                                    }}
+                                                    onClick={(e) => {
+                                                        if (col.isNumeric) return;
+                                                        setFilterAnchor(e.currentTarget);
+                                                        setActiveFilterColumn(col.key);
+                                                    }}
+                                                >
+                                                    <Box
+                                                        display="flex"
+                                                        alignItems="center"
+                                                        justifyContent={col.isNumeric ? "flex-end" : "space-between"}
+                                                    >
+                                                        <span>{col.label}</span>
+                                                        {!col.isNumeric && columnFilters[col.key] !== undefined && (
+                                                            <FilterAltIcon
+                                                                fontSize="small"
+                                                                sx={{ color: "#FDE047", ml: 0.5, fontSize: 16 }}
+                                                            />
+                                                        )}
+                                                    </Box>
+                                                </TableCell>
+                                            ))}
                                         </TableRow>
 
                                         {/* TOTAL ROW */}
@@ -906,23 +1258,16 @@ const BatchwiseStockReport: React.FC = () => {
                                                 },
                                             }}
                                         >
-                                            <TableCell />
-                                            <TableCell sx={{ fontWeight: 700 }}>
-                                                TOTAL
-                                            </TableCell>
-                                            <TableCell />
-                                            <TableCell align="right" sx={{ fontWeight: 700 }}>
-                                                {formatNumber(totals.totalOB)}
-                                            </TableCell>
-                                            <TableCell align="right" sx={{ fontWeight: 700 }}>
-                                                {formatNumber(totals.totalIN)}
-                                            </TableCell>
-                                            <TableCell align="right" sx={{ fontWeight: 700 }}>
-                                                {formatNumber(totals.totalOUT)}
-                                            </TableCell>
-                                            <TableCell align="right" sx={{ fontWeight: 700 }}>
-                                                {formatNumber(totals.totalCLS)}
-                                            </TableCell>
+                                            <TableCell sx={{ fontWeight: 700 }}>TOTAL</TableCell>
+                                            {enabledColumns.map((col) => (
+                                                <TableCell
+                                                    key={col.key}
+                                                    align={col.isNumeric ? "right" : "left"}
+                                                    sx={{ fontWeight: 700 }}
+                                                >
+                                                    {col.isNumeric ? formatNumber(getColumnTotal(col.key)) : ""}
+                                                </TableCell>
+                                            ))}
                                         </TableRow>
                                     </TableHead>
 
@@ -930,7 +1275,7 @@ const BatchwiseStockReport: React.FC = () => {
                                         {paginatedRows.length === 0 ? (
                                             <TableRow>
                                                 <TableCell
-                                                    colSpan={7}
+                                                    colSpan={enabledColumns.length + 1}
                                                     align="center"
                                                     sx={{ py: 4, color: "#64748B" }}
                                                 >
@@ -940,97 +1285,141 @@ const BatchwiseStockReport: React.FC = () => {
                                                 </TableCell>
                                             </TableRow>
                                         ) : (
-                                            paginatedRows.map((row, idx) => {
-                                                const sNo =
-                                                    (page - 1) * rowsPerPage + idx + 1;
-                                                return (
-                                                    <TableRow
-                                                        key={row.id}
-                                                        hover
-                                                        sx={{
-                                                            "&:hover": { bgcolor: "#f8fafc" },
-                                                            "& .MuiTableCell-root": {
-                                                                fontSize: "0.75rem",
-                                                                py: 0.8,
-                                                                borderRight: "1px solid #e2e8f0",
-                                                            },
-                                                        }}
-                                                    >
-                                                        <TableCell
-                                                            align="center"
-                                                            sx={{ color: "#64748B" }}
-                                                        >
-                                                            {sNo}
-                                                        </TableCell>
-                                                        <TableCell
-                                                            onClick={() => handleOpenItemBatchModal(row)}
+                                            (() => {
+                                                let serialCounter = (page - 1) * rowsPerPage;
+                                                return paginatedRows.map((row: any) => {
+                                                    if (row.__group) {
+                                                        const expanded =
+                                                            expandedLevels.includes(row.__level) ||
+                                                            expandedKeys.includes(row.__key);
+                                                        const currentGroupKey = grouping[row.__level];
+                                                        return (
+                                                            <TableRow
+                                                                key={row.__key}
+                                                                sx={{
+                                                                    bgcolor: row.__level === 0 ? "#E0F2FE" : "#F1F5F9",
+                                                                    "& .MuiTableCell-root": {
+                                                                        fontSize: "0.75rem",
+                                                                        py: 0.75,
+                                                                        borderRight: "1px solid #cbd5e1",
+                                                                        fontWeight: 700,
+                                                                    },
+                                                                }}
+                                                            >
+                                                                <TableCell align="center">
+                                                                    <IconButton
+                                                                        size="small"
+                                                                        onClick={() => handleToggleGroupLevel(row.__level, expanded)}
+                                                                    >
+                                                                        {expanded ? (
+                                                                            <ExpandMoreIcon fontSize="small" />
+                                                                        ) : (
+                                                                            <ChevronRightIcon fontSize="small" />
+                                                                        )}
+                                                                    </IconButton>
+                                                                </TableCell>
+                                                                {enabledColumns.map((col) => {
+                                                                    if (col.key === currentGroupKey) {
+                                                                        return (
+                                                                            <TableCell key={col.key} sx={{ color: "#0369A1" }}>
+                                                                                {row.__value}
+                                                                            </TableCell>
+                                                                        );
+                                                                    }
+                                                                    if (col.isNumeric) {
+                                                                        return (
+                                                                            <TableCell key={col.key} align="right">
+                                                                                {formatNumber(getColumnTotal(col.key, row.__rows))}
+                                                                            </TableCell>
+                                                                        );
+                                                                    }
+                                                                    return <TableCell key={col.key} />;
+                                                                })}
+                                                            </TableRow>
+                                                        );
+                                                    }
+
+                                                    serialCounter += 1;
+                                                    return (
+                                                        <TableRow
+                                                            key={row.id}
+                                                            hover
                                                             sx={{
-                                                                fontWeight: 500,
-                                                                color: "#1E3A8A",
-                                                                cursor: "pointer",
-                                                                "&:hover": { color: "#2563EB" },
+                                                                "&:hover": { bgcolor: "#f8fafc" },
+                                                                "& .MuiTableCell-root": {
+                                                                    fontSize: "0.75rem",
+                                                                    py: 0.8,
+                                                                    borderRight: "1px solid #e2e8f0",
+                                                                },
                                                             }}
                                                         >
-                                                            {row.itemName}
-                                                        </TableCell>
-                                                        <TableCell
-                                                            onClick={() => handleOpenItemBatchModal(row)}
-                                                            sx={{
-                                                                color: "#334155",
-                                                                cursor: "pointer",
-                                                                "&:hover": { color: "#1E3A8A", fontWeight: 600 },
-                                                            }}
-                                                        >
-                                                            {row.batch}
-                                                        </TableCell>
-                                                        <TableCell align="right">
-                                                            {formatNumber(row.ob)}
-                                                        </TableCell>
-                                                        <TableCell
-                                                            align="right"
-                                                            sx={{
-                                                                color:
-                                                                    row.inQty > 0
-                                                                        ? "#16A34A"
-                                                                        : "inherit",
-                                                                fontWeight:
-                                                                    row.inQty > 0 ? 600 : 400,
-                                                            }}
-                                                        >
-                                                            {formatNumber(row.inQty)}
-                                                        </TableCell>
-                                                        <TableCell
-                                                            align="right"
-                                                            sx={{
-                                                                color:
-                                                                    row.outQty > 0
-                                                                        ? "#DC2626"
-                                                                        : "inherit",
-                                                                fontWeight:
-                                                                    row.outQty > 0 ? 600 : 400,
-                                                            }}
-                                                        >
-                                                            {formatNumber(row.outQty)}
-                                                        </TableCell>
-                                                        <TableCell
-                                                            align="right"
-                                                            sx={{
-                                                                color: "#1E3A8A",
-                                                                fontWeight: 700,
-                                                            }}
-                                                        >
-                                                            {formatNumber(row.cls)}
-                                                        </TableCell>
-                                                    </TableRow>
-                                                );
-                                            })
+                                                            <TableCell align="center" sx={{ color: "#64748B" }}>
+                                                                {serialCounter}
+                                                            </TableCell>
+                                                            {enabledColumns.map((col) => {
+                                                                const val = row[col.key];
+                                                                if (col.key === "itemName" || col.key === "batch") {
+                                                                    return (
+                                                                        <TableCell
+                                                                            key={col.key}
+                                                                            onClick={() => handleOpenItemBatchModal(row)}
+                                                                            sx={{
+                                                                                fontWeight: col.key === "itemName" ? 500 : 400,
+                                                                                color: col.key === "itemName" ? "#1E3A8A" : "#334155",
+                                                                                cursor: "pointer",
+                                                                                "&:hover": { color: "#2563EB", fontWeight: 600 },
+                                                                            }}
+                                                                        >
+                                                                            {val ?? "—"}
+                                                                        </TableCell>
+                                                                    );
+                                                                }
+                                                                if (col.isNumeric) {
+                                                                    const numVal = parseNum(val);
+                                                                    return (
+                                                                        <TableCell
+                                                                            key={col.key}
+                                                                            align="right"
+                                                                            sx={{
+                                                                                color:
+                                                                                    col.key === "inQty" && numVal > 0
+                                                                                        ? "#16A34A"
+                                                                                        : col.key === "outQty" && numVal > 0
+                                                                                        ? "#DC2626"
+                                                                                        : col.key === "cls"
+                                                                                        ? "#1E3A8A"
+                                                                                        : "inherit",
+                                                                                fontWeight:
+                                                                                    col.key === "cls"
+                                                                                        ? 700
+                                                                                        : (col.key === "inQty" || col.key === "outQty") && numVal > 0
+                                                                                        ? 600
+                                                                                        : 400,
+                                                                            }}
+                                                                        >
+                                                                            {formatNumber(numVal)}
+                                                                        </TableCell>
+                                                                    );
+                                                                }
+                                                                return (
+                                                                    <TableCell key={col.key}>
+                                                                        {val !== undefined && val !== null && String(val).trim() !== ""
+                                                                            ? String(val)
+                                                                            : "—"}
+                                                                    </TableCell>
+                                                                );
+                                                            })}
+                                                        </TableRow>
+                                                    );
+                                                });
+                                            })()
                                         )}
                                     </TableBody>
                                 </Table>
                             </TableContainer>
 
                             <CommonPagination
-                                totalRows={filteredRows.length}
+                                totalRows={paginatedSourceRows.length}
                                 page={page}
                                 rowsPerPage={rowsPerPage}
                                 onPageChange={setPage}
@@ -1041,39 +1430,176 @@ const BatchwiseStockReport: React.FC = () => {
                 </Box>
             </AppLayout>
 
-            {/* Header Filter Menu for Item Name */}
+            {/* Header Filter Menu with Cascading Options */}
             <HeaderFilterMenu
-                anchorEl={activeFilterColumn === "itemName" ? filterAnchor : null}
-                open={Boolean(filterAnchor) && activeFilterColumn === "itemName"}
+                anchorEl={filterAnchor}
+                open={Boolean(filterAnchor) && Boolean(activeFilterColumn)}
                 onClose={() => {
                     setFilterAnchor(null);
                     setActiveFilterColumn(null);
                 }}
-                columnLabel="Item Name"
-                options={itemNameOptions}
-                selectedValues={selectedItemNames}
+                columnKey={activeFilterColumn}
+                columnLabel={columns.find((c) => c.key === activeFilterColumn)?.label || activeFilterColumn || undefined}
+                options={[]}
+                rows={processedRows}
+                columnFilters={columnFilters}
+                selectedValues={activeFilterColumn ? columnFilters[activeFilterColumn] : undefined}
                 onFilterChange={(newSelected) => {
-                    setSelectedItemNames(newSelected);
+                    if (!activeFilterColumn) return;
+                    setColumnFilters((prev) => {
+                        const copy = { ...prev };
+                        if (newSelected === undefined) {
+                            delete copy[activeFilterColumn];
+                        } else {
+                            copy[activeFilterColumn] = newSelected;
+                        }
+                        return copy;
+                    });
                     setPage(1);
                 }}
             />
 
-            {/* Header Filter Menu for Batch */}
-            <HeaderFilterMenu
-                anchorEl={activeFilterColumn === "batch" ? filterAnchor : null}
-                open={Boolean(filterAnchor) && activeFilterColumn === "batch"}
-                onClose={() => {
-                    setFilterAnchor(null);
-                    setActiveFilterColumn(null);
-                }}
-                columnLabel="Batch"
-                options={batchOptions}
-                selectedValues={selectedBatches}
-                onFilterChange={(newSelected) => {
-                    setSelectedBatches(newSelected);
-                    setPage(1);
-                }}
-            />
+            {/* Column Settings Menu */}
+            <Menu
+                anchorEl={settingsAnchor}
+                open={Boolean(settingsAnchor)}
+                onClose={() => setSettingsAnchor(null)}
+                PaperProps={{ sx: { width: 290, maxHeight: 420 } }}
+            >
+                <Box px={2} py={1} display="flex" justifyContent="space-between" alignItems="center">
+                    <Typography fontWeight={700} fontSize={13}>
+                        Column Settings
+                    </Typography>
+                    <Button size="small" onClick={handleResetSettings} sx={{ textTransform: "none" }}>
+                        Reset
+                    </Button>
+                </Box>
+                <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                    <SortableContext items={columns.map((c) => c.key)} strategy={verticalListSortingStrategy}>
+                        {columns.map((col) => (
+                            <SortableColumnRow
+                                key={col.key}
+                                column={col}
+                                onToggle={handleToggleColumn}
+                            />
+                        ))}
+                    </SortableContext>
+                </DndContext>
+            </Menu>
+
+            {/* Group By Dialog */}
+            <Dialog open={groupDialogOpen} onClose={() => setGroupDialogOpen(false)} maxWidth="xs" fullWidth>
+                <DialogTitle sx={{ color: "#1E3A8A", fontWeight: 700 }}>Group By</DialogTitle>
+                <DialogContent>
+                    {[0, 1, 2].map((lvl) => (
+                        <TextField
+                            key={lvl}
+                            select
+                            fullWidth
+                            size="small"
+                            margin="dense"
+                            label={`Level ${lvl + 1}`}
+                            value={pendingGrouping[lvl] || ""}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setPendingGrouping((prev) => {
+                                    const copy = [...prev];
+                                    copy[lvl] = val;
+                                    return copy.filter(Boolean);
+                                });
+                            }}
+                        >
+                            <MenuItem value="">None</MenuItem>
+                            {columns
+                                .filter((c) => !c.isNumeric)
+                                .map((c) => (
+                                    <MenuItem key={c.key} value={c.key}>
+                                        {c.label}
+                                    </MenuItem>
+                                ))}
+                        </TextField>
+                    ))}
+                </DialogContent>
+                <DialogActions>
+                    <Button
+                        onClick={() => {
+                            setPendingGrouping([]);
+                            setGrouping([]);
+                            setExpandedKeys([]);
+                            setExpandedLevels([]);
+                            setGroupDialogOpen(false);
+                        }}
+                    >
+                        Clear
+                    </Button>
+                    <Button onClick={() => setGroupDialogOpen(false)}>Cancel</Button>
+                    <Button
+                        variant="contained"
+                        onClick={() => {
+                            setGrouping(pendingGrouping);
+                            setExpandedKeys([]);
+                            setExpandedLevels([]);
+                            setGroupDialogOpen(false);
+                            setPage(1);
+                        }}
+                        sx={{ bgcolor: "#1E3A8A" }}
+                    >
+                        Apply
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* Save Template Dialog */}
+            <Dialog open={saveDialogOpen} onClose={() => setSaveDialogOpen(false)} maxWidth="xs" fullWidth>
+                <DialogTitle sx={{ color: "#1E3A8A", fontWeight: 700 }}>
+                    {selectedTemplateId ? "Update Template" : "Save Template"}
+                </DialogTitle>
+                <DialogContent>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setSaveDialogOpen(false)}>Cancel</Button>
+                    <Button variant="contained" onClick={handleQuickSave} sx={{ bgcolor: "#1E3A8A" }}>
+                        {selectedTemplateId ? "Update" : "Save"}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {templateLoading && (
+                <Box
+                    sx={{
+                        position: "fixed",
+                        inset: 0,
+                        bgcolor: "rgba(255,255,255,0.6)",
+                        zIndex: 1300,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                    }}
+                >
+                    <CircularProgress />
+                </Box>
+            )}
 
             {/* ================= BATCH TRANSACTION DETAILS POP-UP MODAL ================= */}
             <Dialog

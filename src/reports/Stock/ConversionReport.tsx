@@ -18,6 +18,9 @@ import {
     CircularProgress,
     Menu,
     Switch,
+    Checkbox,
+    FormControlLabel,
+    TextField,
     Tooltip,
     ToggleButton,
     ToggleButtonGroup,
@@ -36,10 +39,13 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import dayjs from "dayjs";
+import { toast } from "react-toastify";
 import PageHeader, { ToggleMode } from "../../Layout/PageHeader";
 import ReportFilterDrawer from "../../Components/ReportFilterDrawer";
 import CommonPagination from "../../Components/CommonPagination";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
+import { SettingsService } from "../../services/reportSettings.services";
+import { resolveCanonicalParentName } from "../../utils/reportParentRegistry";
 import { exportToPDF } from "../../utils/exportToPDF";
 import { exportToExcel } from "../../utils/exportToExcel";
 import {
@@ -221,6 +227,15 @@ const ConversionReport: React.FC = () => {
     const [rowsPerPage, setRowsPerPage] = useState<number>(100);
     const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
+    // Template States (Expanded View, matching TripwiseReport)
+    const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
+    const [isEditTemplate, setIsEditTemplate] = useState<boolean>(false);
+    const [saveDialogOpen, setSaveDialogOpen] = useState<boolean>(false);
+    const [reportName, setReportName] = useState<string>("");
+    const [isMobileTemplate, setIsMobileTemplate] = useState<boolean>(false);
+    const [parentReportName, setParentReportName] = useState<string>("CONVERSION REPORT");
+    const [templateConfig, setTemplateConfig] = useState<any[] | null>(null);
+
     // Modal Popup State for Item Details & Staff Info (triggered on row click)
     const [selectedEntry, setSelectedEntry] = useState<ConversionExpandedRow | null>(null);
     const [dialogOpen, setDialogOpen] = useState<boolean>(false);
@@ -258,8 +273,191 @@ const ConversionReport: React.FC = () => {
         [datasets, selectedVoucher]
     );
 
+    const applyTemplateCols = (
+        baseCols: ConversionExpandedColumn[],
+        templateCols: any[]
+    ): ConversionExpandedColumn[] => {
+        if (!templateCols || !templateCols.length) return baseCols;
+        const baseMap = new Map(baseCols.map((c) => [c.key, c]));
+        const usedKeys = new Set<string>();
+
+        const mapped: ConversionExpandedColumn[] = templateCols
+            .map((t: any, idx: number) => {
+                const key = String(t.key || t.Field_Name || "");
+                const base = baseMap.get(key);
+                if (!base) return null;
+                usedKeys.add(key);
+                return {
+                    ...base,
+                    label: t.label || base.label,
+                    enabled: t.enabled === true || Number(t.enabled) === 1,
+                    order: t.order ?? idx,
+                };
+            })
+            .filter(Boolean) as ConversionExpandedColumn[];
+
+        const missing = baseCols
+            .filter((b) => !usedKeys.has(b.key))
+            .map((b, i) => ({
+                ...b,
+                enabled: false,
+                order: mapped.length + i,
+            }));
+
+        return [...mapped, ...missing];
+    };
+
+    const loadTemplate = async (reportId: number, fallbackName = "") => {
+        try {
+            setLoading(true);
+            setSelectedTemplateId(reportId);
+            setIsEditTemplate(true);
+
+            const res = await SettingsService.getReportEditData({
+                reportId,
+                typeId: 2,
+            });
+            const dataObj = res.data?.data || {};
+            let templateCols: any[] = dataObj.columns || [];
+
+            if (!templateCols.length) {
+                const absRes = await SettingsService.getReportEditData({
+                    reportId,
+                    typeId: 1,
+                });
+                templateCols = absRes.data?.data?.columns || [];
+            }
+
+            const info = dataObj.reportInfo || {};
+            if (info?.Report_Name || fallbackName) {
+                setReportName(info?.Report_Name || fallbackName);
+            }
+            if (info?.Parent_Report) {
+                setParentReportName(info.Parent_Report);
+            }
+            setIsMobileTemplate(
+                info?.Mobile === 1 ||
+                info?.Mobile === true ||
+                info?.mobile === 1 ||
+                info?.mobile === true
+            );
+
+            setTemplateConfig(templateCols);
+            const generated = generateConversionExpandedColumns(datasets);
+            setExpandedColumns(applyTemplateCols(generated, templateCols));
+
+            const rawPreset = info?.Preset_Config;
+            if (rawPreset) {
+                try {
+                    const parsed = typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset;
+                    if (parsed?.selectedVoucher) {
+                        setSelectedVoucher(parsed.selectedVoucher);
+                        setTempVoucher(parsed.selectedVoucher);
+                    }
+                    if (parsed?.columnFilters && typeof parsed.columnFilters === "object") {
+                        setColumnFilters(parsed.columnFilters);
+                    }
+                } catch {
+                    // ignore invalid preset JSON
+                }
+            }
+        } catch (err) {
+            console.error("Failed to load template:", err);
+            toast.error("Failed to load template ❌");
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    const handleClearTemplate = () => {
+        setIsEditTemplate(false);
+        setSelectedTemplateId(null);
+        setReportName("");
+        setIsMobileTemplate(false);
+        setTemplateConfig(null);
+        setSelectedVoucher("All");
+        setTempVoucher("All");
+        setColumnFilters({});
+        const generated = generateConversionExpandedColumns(datasets);
+        setExpandedColumns(generated);
+    };
+
+    const handleQuickSave = async () => {
+        try {
+            if (!reportName.trim()) {
+                toast.error("Enter Report Name");
+                return;
+            }
+
+            const userData = JSON.parse(localStorage.getItem("user") || "{}");
+            const createdBy = Number(userData?.id || 0);
+
+            const payloadColumns = expandedColumns.map((c) => ({
+                key: c.key,
+                label: c.label,
+                enabled: c.enabled,
+                order: c.order,
+                groupBy: 0,
+                dataType: c.align === "right" ? "decimal" : "nvarchar",
+            }));
+
+            const presetConfig = {
+                selectedVoucher,
+                columnFilters,
+            };
+
+            if (selectedTemplateId) {
+                await SettingsService.updateReport({
+                    reportId: selectedTemplateId,
+                    typeId: 1,
+                    reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
+                    columns: payloadColumns,
+                    presetConfig,
+                });
+                await SettingsService.updateReport({
+                    reportId: selectedTemplateId,
+                    typeId: 2,
+                    reportName: reportName.trim(),
+                    mobile: isMobileTemplate ? 1 : 0,
+                    columns: payloadColumns,
+                    presetConfig,
+                });
+                toast.success("Template Updated Successfully ✅");
+            } else {
+                await SettingsService.saveReportSettings({
+                    reportName: reportName.trim(),
+                    parentReport: resolveCanonicalParentName(
+                        window.location.pathname,
+                        parentReportName
+                    ),
+                    abstractSP: "externalAPI/productionDetailedReport",
+                    expandedSP: "externalAPI/productionDetailedReport",
+                    abstractColumns: payloadColumns,
+                    expandedColumns: payloadColumns,
+                    createdBy,
+                    mobile: isMobileTemplate ? 1 : 0,
+                    presetConfig,
+                });
+                toast.success("Template Saved Successfully ✅");
+            }
+
+            setSaveDialogOpen(false);
+            setTimeout(() => {
+                window.location.reload();
+            }, 400);
+        } catch (err) {
+            console.error("Failed to save template:", err);
+            toast.error("Failed to save template ❌");
+        }
+    };
+
     useEffect(() => {
         const generated = generateConversionExpandedColumns(datasets);
+        if (templateConfig && templateConfig.length > 0) {
+            setExpandedColumns(applyTemplateCols(generated, templateConfig));
+            return;
+        }
         setExpandedColumns((prev) => {
             const prevMap = new Map(prev.map((c) => [c.key, c]));
             return generated.map((col, idx) => {
@@ -269,7 +467,7 @@ const ConversionReport: React.FC = () => {
                     : { ...col, order: idx };
             });
         });
-    }, [datasets]);
+    }, [datasets, templateConfig]);
 
     const enabledExpandedColumns = React.useMemo(
         () => [...expandedColumns].filter((c) => c.enabled).sort((a, b) => a.order - b.order),
@@ -457,7 +655,31 @@ const ConversionReport: React.FC = () => {
                 onToggleChange={(mode: ToggleMode) => setToggleMode(mode)}
                 abstractLabel="Abstract"
                 expandedLabel="Expanded"
-                parentReportName="CONVERSION REPORT"
+                parentReportName={parentReportName}
+                onReportChange={(template) => {
+                    if (!template || !template.Report_Id) {
+                        setIsMobileTemplate(false);
+                        if (selectedTemplateId !== null) {
+                            handleClearTemplate();
+                        }
+                        return;
+                    }
+                    setIsMobileTemplate(
+                        template.Mobile === 1 ||
+                        template.Mobile === true ||
+                        template.mobile === 1 ||
+                        template.mobile === true
+                    );
+                    loadTemplate(template.Report_Id, template.Report_Name || "");
+                }}
+                onQuickSave={(parentName) => {
+                    setParentReportName(parentName || "CONVERSION REPORT");
+                    if (!selectedTemplateId) {
+                        setReportName("");
+                        setIsMobileTemplate(false);
+                    }
+                    setSaveDialogOpen(true);
+                }}
                 onExportExcel={handleExportExcel}
                 onExportPDF={handleExportPDF}
                 settingsSlot={
@@ -1165,6 +1387,54 @@ const ConversionReport: React.FC = () => {
                     </Box>
                 )}
             </Box>
+
+            {/* Save / Edit Template Dialog */}
+            <Dialog
+                open={saveDialogOpen}
+                onClose={() => setSaveDialogOpen(false)}
+                maxWidth="xs"
+                fullWidth
+            >
+                <DialogTitle sx={{ fontWeight: 700, color: "#1E3A8A", fontSize: "1rem" }}>
+                    {isEditTemplate ? "Edit Template" : "Create Template"}
+                </DialogTitle>
+                <DialogContent>
+                    <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
+                        <TextField
+                            autoFocus
+                            fullWidth
+                            size="small"
+                            label="Report Name"
+                            value={reportName}
+                            onChange={(e) => setReportName(e.target.value)}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Checkbox
+                                    size="small"
+                                    checked={isMobileTemplate}
+                                    onChange={(e) => setIsMobileTemplate(e.target.checked)}
+                                />
+                            }
+                            label="Mobile"
+                            sx={{ m: 0, whiteSpace: "nowrap" }}
+                        />
+                    </Box>
+                </DialogContent>
+                <DialogActions sx={{ px: 3, pb: 2 }}>
+                    <Button onClick={() => setSaveDialogOpen(false)} color="inherit" size="small">
+                        Cancel
+                    </Button>
+                    <Button
+                        variant="contained"
+                        size="small"
+                        onClick={handleQuickSave}
+                        sx={{ bgcolor: "#1E3A8A" }}
+                    >
+                        {isEditTemplate ? "Update" : "Save"}
+                    </Button>
+                </DialogActions>
+            </Dialog>
 
             {/* ================= 3. ITEM DETAILS & STAFF INFO POPUP ================= */}
             <Dialog

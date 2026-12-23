@@ -719,8 +719,28 @@ const TripwiseReport: React.FC = () => {
 
     const headerFilterOptions = useMemo(() => {
         if (!activeHeaderKey || activeHeaderKey === "date") return [];
+        const activeOthers = Object.entries(columnFilters).filter(
+            ([k, vals]) => k !== activeHeaderKey && Array.isArray(vals)
+        );
+        const filteredRows = activeOthers.length === 0
+            ? expandedRows
+            : expandedRows.filter((row) =>
+                  activeOthers.every(([k, vals]) => {
+                      if (k === "staffNamesDisplay") {
+                          if (row.staffNames.length === 0) return vals!.includes("-");
+                          return row.staffNames.some((n) => vals!.includes(n));
+                      }
+                      const rawVal = (row as any)[k];
+                      const val =
+                          rawVal === undefined || rawVal === null || String(rawVal).trim() === ""
+                              ? "-"
+                              : String(rawVal);
+                      return vals!.includes(val);
+                  })
+              );
+
         const set = new Set<string>();
-        expandedRows.forEach((row) => {
+        filteredRows.forEach((row) => {
             if (activeHeaderKey === "staffNamesDisplay") {
                 if (row.staffNames.length === 0) {
                     set.add("-");
@@ -737,7 +757,7 @@ const TripwiseReport: React.FC = () => {
             }
         });
         return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }));
-    }, [expandedRows, activeHeaderKey]);
+    }, [expandedRows, activeHeaderKey, columnFilters]);
 
     const handleOpenHeaderFilter = (
         e: React.MouseEvent<HTMLElement>,

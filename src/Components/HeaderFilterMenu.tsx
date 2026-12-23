@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Menu,
   Box,
@@ -20,6 +20,11 @@ export interface HeaderFilterMenuProps {
   selectedValues?: string[]; // undefined means ALL are selected
   onFilterChange: (newSelected: string[] | undefined) => void;
 
+  // Optional cascading cross-filter props
+  rows?: any[];
+  columnFilters?: Record<string, string[] | undefined>;
+  valueFormatter?: (row: any, key: string) => string;
+
   // Optional date filter props
   isDateColumn?: boolean;
   dateFrom?: string;
@@ -28,14 +33,57 @@ export interface HeaderFilterMenuProps {
   onApplyDate?: () => void;
 }
 
+export const getCascadingFilterOptions = (
+  rows: any[],
+  columnKey: string | null | undefined,
+  columnFilters?: Record<string, string[] | undefined>,
+  valueFormatter?: (row: any, key: string) => string
+): string[] => {
+  if (!rows || !rows.length || !columnKey) return [];
+
+  const activeOtherFilters = Object.entries(columnFilters || {}).filter(
+    ([k, vals]) => k !== columnKey && Array.isArray(vals)
+  );
+
+  const filtered =
+    activeOtherFilters.length === 0
+      ? rows
+      : rows.filter((row) =>
+          activeOtherFilters.every(([k, vals]) => {
+            const rowVal = valueFormatter
+              ? valueFormatter(row, k)
+              : String(row?.[k] ?? "").trim();
+            return vals!.some(
+              (v) => String(v).trim().toLowerCase() === rowVal.toLowerCase()
+            );
+          })
+        );
+
+  const unique = new Set<string>();
+  filtered.forEach((row) => {
+    const val = valueFormatter
+      ? valueFormatter(row, columnKey)
+      : String(row?.[columnKey] ?? "").trim();
+    if (val !== "") unique.add(val);
+  });
+
+  return Array.from(unique).sort((a, b) =>
+    a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" })
+  );
+};
+
 export const HeaderFilterMenu: React.FC<HeaderFilterMenuProps> = ({
   anchorEl,
   open,
   onClose,
+  columnKey,
   columnLabel,
   options,
   selectedValues,
   onFilterChange,
+  rows,
+  columnFilters,
+  valueFormatter,
   isDateColumn = false,
   dateFrom = "",
   dateTo = "",
@@ -113,19 +161,26 @@ export const HeaderFilterMenu: React.FC<HeaderFilterMenuProps> = ({
     );
   }
 
+  const effectiveOptions = useMemo(() => {
+    if (rows && columnKey && columnFilters) {
+      return getCascadingFilterOptions(rows, columnKey, columnFilters, valueFormatter);
+    }
+    return options;
+  }, [rows, columnKey, columnFilters, valueFormatter, options]);
+
   // String / Categorical Options Mode
-  const filteredOptions = options.filter((val) =>
+  const filteredOptions = effectiveOptions.filter((val) =>
     String(val).toLowerCase().includes(searchText.toLowerCase())
   );
 
   const isAllSelected =
     selectedValues === undefined ||
-    (options.length > 0 && selectedValues.length >= options.length);
+    (effectiveOptions.length > 0 && selectedValues.length >= effectiveOptions.length);
 
   const isIndeterminate =
     selectedValues !== undefined &&
     selectedValues.length > 0 &&
-    selectedValues.length < options.length;
+    selectedValues.length < effectiveOptions.length;
 
   const isItemChecked = (val: string) => {
     if (selectedValues === undefined) return true;
@@ -145,7 +200,7 @@ export const HeaderFilterMenu: React.FC<HeaderFilterMenuProps> = ({
   const handleToggleItem = (val: string) => {
     if (isAllSelected) {
       // Currently all are selected. Unchecking this item removes it from the full list
-      const remaining = options.filter((x) => x !== val);
+      const remaining = effectiveOptions.filter((x) => x !== val);
       onFilterChange(remaining);
     } else {
       const current = selectedValues || [];
@@ -156,7 +211,7 @@ export const HeaderFilterMenu: React.FC<HeaderFilterMenuProps> = ({
       } else {
         // Select item
         const next = [...current, val];
-        if (next.length >= options.length) {
+        if (next.length >= effectiveOptions.length) {
           // If all are selected, clean reset to undefined
           onFilterChange(undefined);
         } else {

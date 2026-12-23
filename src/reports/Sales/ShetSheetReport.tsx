@@ -1410,8 +1410,11 @@ const ShetSheetReport: React.FC = () => {
                     setFilterAnchor(null);
                     setActiveHeader(null);
                 }}
+                columnKey={activeHeader}
                 columnLabel={columns.find((c) => c.key === activeHeader)?.label || activeHeader || undefined}
                 options={filterOptions}
+                rows={flattenedRows}
+                columnFilters={columnFilters}
                 selectedValues={activeHeader ? columnFilters[activeHeader] : undefined}
                 onFilterChange={(selected: string[] | undefined) => {
                     if (activeHeader) {

@@ -1063,6 +1063,8 @@ const ConversionReport: React.FC = () => {
                             columnKey={activeFilterCol?.key}
                             columnLabel={activeFilterCol?.label}
                             options={uniqueValuesForHeader}
+                            rows={expandedRows}
+                            columnFilters={columnFilters}
                             selectedValues={
                                 activeFilterCol ? columnFilters[activeFilterCol.key] : undefined
                             }

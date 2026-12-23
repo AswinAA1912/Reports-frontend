@@ -1369,8 +1369,11 @@ const AccountingOutstandingReport: React.FC = () => {
                 anchorEl={filterAnchor}
                 open={Boolean(filterAnchor)}
                 onClose={() => setFilterAnchor(null)}
+                columnKey={activeHeader}
                 columnLabel={activeHeader || undefined}
                 options={filterOptions}
+                rows={rows}
+                columnFilters={filters.columnFilters}
                 selectedValues={
                     activeHeader
                         ? filters.columnFilters[activeHeader]

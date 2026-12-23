@@ -1436,8 +1436,11 @@ const UnitEconomicsAdmin: React.FC = () => {
                         anchorEl={filterAnchor}
                         open={Boolean(filterAnchor) && Boolean(activeHeader) && !isNumericColumn(activeHeader!)}
                         onClose={() => setFilterAnchor(null)}
+                        columnKey={activeHeader}
                         columnLabel={activeHeader ? (columns.find(c => c.key === activeHeader)?.label || activeHeader) : undefined}
                         options={filterOptions}
+                        rows={rawApiData}
+                        columnFilters={columnFilters}
                         selectedValues={activeHeader ? columnFilters[activeHeader] : undefined}
                         onFilterChange={(newSelected) => {
                             if (!activeHeader) return;

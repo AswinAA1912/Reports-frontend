@@ -2379,8 +2379,11 @@ const OnlineSalesReportLOL: React.FC = () => {
                 anchorEl={filterAnchor}
                 open={Boolean(filterAnchor)}
                 onClose={() => setFilterAnchor(null)}
+                columnKey={activeHeader}
                 columnLabel={activeHeader || undefined}
                 options={filterOptions}
+                rows={rawRows}
+                columnFilters={filters.columnFilters}
                 selectedValues={activeHeader ? filters.columnFilters[activeHeader] : undefined}
                 onFilterChange={(newSelected) => {
                     if (!activeHeader) return;

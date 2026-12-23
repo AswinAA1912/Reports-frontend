@@ -1753,8 +1753,11 @@ const BankAbstractReport: React.FC = () => {
                     anchorEl={filterAnchor}
                     open={Boolean(filterAnchor) && Boolean(activeHeader)}
                     onClose={handleHeaderFilterClose}
+                    columnKey={activeHeader}
                     columnLabel={detailedColumns.find((c) => c.key === activeHeader)?.label || activeHeader || undefined}
                     options={uniqueValuesForHeader}
+                    rows={detailedData?.Data || []}
+                    columnFilters={columnFilters}
                     selectedValues={activeHeader ? columnFilters[activeHeader] : undefined}
                     onFilterChange={(selected: string[] | undefined) => {
                         if (activeHeader) {

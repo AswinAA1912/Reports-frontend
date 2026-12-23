@@ -66,7 +66,7 @@ import DerivedColumnBuilder, {
 import CommonPagination from "../../Components/CommonPagination";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
-import * as XLSX from "xlsx";
+import * as XLSX from "xlsx-js-style";
 import { toast } from "react-toastify";
 import { RateMasterAdminService } from "../../services/rateMasterAdmin.service";
 
@@ -251,6 +251,7 @@ const RateMasterAdminReport: React.FC = () => {
     const [pendingGrouping, setPendingGrouping] = useState<string[]>([]);
     const [groupDialogOpen, setGroupDialogOpen] = useState(false);
     const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
+    const [expandedLevels, setExpandedLevels] = useState<number[]>([]);
 
     const serialRef = React.useRef(0);
 
@@ -425,6 +426,7 @@ const RateMasterAdminReport: React.FC = () => {
                     setGrouping(groupCols);
                     setPendingGrouping(groupCols);
                     setExpandedKeys([]);
+                    setExpandedLevels([]);
                 }
 
                 setPage(1);
@@ -755,12 +757,52 @@ const RateMasterAdminReport: React.FC = () => {
         return buildGroupedData(sortedRows, 0);
     }, [sortedRows, grouping, buildGroupedData]);
 
+    const collectGroupKeysAtLevel = (
+        list: any[],
+        targetLevel: number,
+        out: string[] = []
+    ): string[] => {
+        for (const r of list) {
+            if (!r.__group) continue;
+            if (r.__level === targetLevel) {
+                out.push(r.__key);
+            } else if (r.__level < targetLevel) {
+                const children = buildGroupedData(
+                    r.__rows,
+                    r.__level + 1,
+                    `${r.__key} > `
+                );
+                collectGroupKeysAtLevel(children, targetLevel, out);
+            }
+        }
+        return out;
+    };
+
+    const handleToggleGroupLevel = (level: number, currentlyExpanded: boolean) => {
+        const levelKeys = collectGroupKeysAtLevel(groupedRows, level);
+        const nextExpanded = !currentlyExpanded;
+        setExpandedLevels((prev) =>
+            nextExpanded
+                ? (prev.includes(level) ? prev : [...prev, level])
+                : prev.filter((l) => l !== level)
+        );
+        setExpandedKeys((prev) => {
+            if (nextExpanded) {
+                const set = new Set(prev);
+                levelKeys.forEach((k) => set.add(k));
+                return Array.from(set);
+            }
+            const removeSet = new Set(levelKeys);
+            return prev.filter((k) => !removeSet.has(k));
+        });
+    };
+
     const flattenRows = (list: any[]): any[] => {
         const result: any[] = [];
         const walk = (items: any[]) => {
             for (const r of items) {
                 result.push(r);
-                if (r.__group && expandedKeys.includes(r.__key)) {
+                if (r.__group && (expandedLevels.includes(r.__level) || expandedKeys.includes(r.__key))) {
                     const children = buildGroupedData(
                         r.__rows,
                         r.__level + 1,
@@ -776,7 +818,7 @@ const RateMasterAdminReport: React.FC = () => {
 
     const paginatedSourceRows = useMemo(() => {
         return grouping.length ? flattenRows(groupedRows) : sortedRows;
-    }, [groupedRows, sortedRows, grouping, expandedKeys]);
+    }, [groupedRows, sortedRows, grouping, expandedKeys, expandedLevels]);
 
     const finalRows = useMemo(() => {
         const start = (page - 1) * rowsPerPage;
@@ -917,42 +959,132 @@ const RateMasterAdminReport: React.FC = () => {
     /* ================= EXPORT LOGIC ================= */
 
     const handleExportExcel = () => {
-        const exportData = paginatedSourceRows.map((row) => {
+        const headers = ["S.No", ...enabledColumns.map((c) => c.label)];
+        const totalRow = [
+            "Total",
+            ...enabledColumns.map((c) => {
+                if (!c.isNumeric) return "";
+                const val = getTotal(c.key);
+                return c.key === "GP_Percentage_COGS" || c.key === "Margin_Percentage"
+                    ? `${val}%`
+                    : val;
+            }),
+        ];
+
+        const aoa: any[][] = [headers, totalRow];
+        const rowMeta: Array<{ kind: "header" | "total" | "group0" | "group1" | "data"; index: number }> = [
+            { kind: "header", index: 0 },
+            { kind: "total", index: 1 },
+        ];
+
+        let serial = 1;
+        let dataRowCount = 0;
+
+        paginatedSourceRows.forEach((row) => {
             if (row.__group) {
-                const groupCol = grouping[row.__level];
-                const colCfg = columns.find(c => c.key === groupCol);
-                const colLabel = colCfg ? colCfg.label : groupCol;
-
-                const item: any = {
-                    "Product Name": `Group: ${colLabel} = ${row.__value}`
-                };
-
-                enabledColumns.forEach(c => {
-                    if (c.key !== "Product_Name") {
-                        if (c.isNumeric) {
-                            const sum = row.__rows.reduce(
-                                (s: number, r: any) => s + Number(r[c.key] || 0),
-                                0
-                            );
-                            item[c.label] = c.key === "GP_Percentage_COGS" || c.key === "Margin_Percentage"
-                                ? (sum / row.__rows.length).toFixed(2) + "%"
-                                : sum;
-                        } else {
-                            item[c.label] = "";
+                const groupColKey = grouping[row.__level];
+                const rowArr = [
+                    "",
+                    ...enabledColumns.map((c) => {
+                        if (c.key === groupColKey) {
+                            return row.__value ?? "";
                         }
-                    }
-                });
-                return item;
+                        if (c.isNumeric) {
+                            const val = getGroupTotal(c.key, row.__rows);
+                            return c.key === "GP_Percentage_COGS" || c.key === "Margin_Percentage"
+                                ? `${val}%`
+                                : val;
+                        }
+                        return "";
+                    }),
+                ];
+                rowMeta.push({ kind: row.__level === 0 ? "group0" : "group1", index: aoa.length });
+                aoa.push(rowArr);
             } else {
-                const item: any = {};
-                enabledColumns.forEach(c => {
-                    item[c.label] = row[c.key] ?? "";
-                });
-                return item;
+                const rowArr = [
+                    serial++,
+                    ...enabledColumns.map((c) => {
+                        const rawVal = row[c.key];
+                        if (c.isNumeric) {
+                            const num = Number(rawVal ?? 0);
+                            return c.key === "GP_Percentage_COGS" || c.key === "Margin_Percentage"
+                                ? `${num}%`
+                                : num;
+                        }
+                        return rawVal ?? "";
+                    }),
+                ];
+                rowMeta.push({ kind: "data", index: dataRowCount++ });
+                aoa.push(rowArr);
             }
         });
 
-        const worksheet = XLSX.utils.json_to_sheet(exportData);
+        const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+
+        const thinBorder = (rgb: string) => ({
+            top: { style: "thin", color: { rgb } },
+            bottom: { style: "thin", color: { rgb } },
+            left: { style: "thin", color: { rgb } },
+            right: { style: "thin", color: { rgb } },
+        });
+
+        aoa.forEach((rowVals, rIdx) => {
+            const meta = rowMeta[rIdx];
+            rowVals.forEach((_, cIdx) => {
+                const cellRef = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
+                const cell = worksheet[cellRef];
+                if (!cell) return;
+
+                const isNumericCol = cIdx > 0 && Boolean(enabledColumns[cIdx - 1]?.isNumeric);
+                const hAlign = cIdx === 0 ? "center" : isNumericCol ? "right" : "left";
+
+                if (meta.kind === "header") {
+                    cell.s = {
+                        fill: { fgColor: { rgb: "1E3A8A" } },
+                        font: { bold: true, color: { rgb: "FFFFFF" }, sz: 10 },
+                        alignment: { horizontal: hAlign, vertical: "center" },
+                        border: thinBorder("3B82F6"),
+                    };
+                } else if (meta.kind === "total") {
+                    cell.s = {
+                        fill: { fgColor: { rgb: "DBEAFE" } },
+                        font: { bold: true, color: { rgb: "0F172A" }, sz: 10 },
+                        alignment: { horizontal: hAlign, vertical: "center" },
+                        border: thinBorder("93C5FD"),
+                    };
+                } else if (meta.kind === "group0") {
+                    cell.s = {
+                        fill: { fgColor: { rgb: "E0F2FE" } },
+                        font: { bold: true, color: { rgb: "0369A1" }, sz: 10 },
+                        alignment: { horizontal: hAlign, vertical: "center" },
+                        border: thinBorder("BAE6FD"),
+                    };
+                } else if (meta.kind === "group1") {
+                    cell.s = {
+                        fill: { fgColor: { rgb: "F1F5F9" } },
+                        font: { bold: true, color: { rgb: "1E293B" }, sz: 10 },
+                        alignment: { horizontal: hAlign, vertical: "center" },
+                        border: thinBorder("CBD5E1"),
+                    };
+                } else {
+                    cell.s = {
+                        fill: { fgColor: { rgb: meta.index % 2 === 0 ? "FFFFFF" : "F8FAFC" } },
+                        font: { color: { rgb: "334155" }, sz: 9.5 },
+                        alignment: { horizontal: hAlign, vertical: "center" },
+                        border: thinBorder("E2E8F0"),
+                    };
+                }
+            });
+        });
+
+        worksheet["!cols"] = headers.map((h, cIdx) => {
+            const maxLen = Math.max(
+                String(h).length,
+                ...aoa.slice(1).map((r) => String(r[cIdx] ?? "").length)
+            );
+            return { wch: Math.min(Math.max(maxLen + 3, 10), 42) };
+        });
+
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, "Rate Master Admin");
         XLSX.writeFile(workbook, `Rate_Master_Admin_${toDate}.xlsx`);
@@ -965,35 +1097,43 @@ const RateMasterAdminReport: React.FC = () => {
         const headers = ["S.No", ...enabledColumns.map(c => c.label)];
         let serial = 1;
 
-        const body = paginatedSourceRows.map((row) => {
-            if (row.__group) {
-                const groupCol = grouping[row.__level];
-                const colCfg = columns.find(c => c.key === groupCol);
-                const colLabel = colCfg ? colCfg.label : groupCol;
-
-                return [
-                    "",
-                    `Group: ${colLabel} = ${row.__value}`,
-                    ...enabledColumns.slice(1).map(c => {
-                        if (c.isNumeric) {
-                            const sum = row.__rows.reduce(
-                                (s: number, r: any) => s + Number(r[c.key] || 0),
-                                0
-                            );
-                            return (c.key === "GP_Percentage_COGS" || c.key === "Margin_Percentage")
-                                ? (sum / row.__rows.length).toFixed(2) + "%"
-                                : String(sum);
-                        }
-                        return "";
-                    })
-                ];
-            } else {
-                return [
-                    String(serial++),
-                    ...enabledColumns.map(c => String(row[c.key] ?? ""))
-                ];
-            }
-        });
+        const body = [
+            [
+                "Total",
+                ...enabledColumns.map((c) => {
+                    if (!c.isNumeric) return "";
+                    const val = getTotal(c.key);
+                    return c.key === "GP_Percentage_COGS" || c.key === "Margin_Percentage"
+                        ? `${val}%`
+                        : String(val);
+                }),
+            ],
+            ...paginatedSourceRows.map((row) => {
+                if (row.__group) {
+                    const groupCol = grouping[row.__level];
+                    return [
+                        "",
+                        ...enabledColumns.map(c => {
+                            if (c.key === groupCol) {
+                                return String(row.__value ?? "");
+                            }
+                            if (c.isNumeric) {
+                                const val = getGroupTotal(c.key, row.__rows);
+                                return (c.key === "GP_Percentage_COGS" || c.key === "Margin_Percentage")
+                                    ? `${val}%`
+                                    : String(val);
+                            }
+                            return "";
+                        })
+                    ];
+                } else {
+                    return [
+                        String(serial++),
+                        ...enabledColumns.map(c => String(row[c.key] ?? ""))
+                    ];
+                }
+            }),
+        ];
 
         autoTable(doc, {
             head: [headers],
@@ -1187,20 +1327,14 @@ const RateMasterAdminReport: React.FC = () => {
 
                                     return finalRows.map((row: any, i) => {
                                         if (row.__group) {
-                                            const expanded = expandedKeys.includes(row.__key);
+                                            const expanded = expandedLevels.includes(row.__level) || expandedKeys.includes(row.__key);
 
                                             return (
                                                 <TableRow key={row.__key} sx={{ background: "#F1F5F9" }}>
                                                     <TableCell sx={{ borderRight: "1px solid #cbd5e1" }}>
                                                         <IconButton
                                                             size="small"
-                                                            onClick={() =>
-                                                                setExpandedKeys(p =>
-                                                                    p.includes(row.__key)
-                                                                        ? p.filter(x => x !== row.__key)
-                                                                        : [...p, row.__key]
-                                                                )
-                                                            }
+                                                            onClick={() => handleToggleGroupLevel(row.__level, expanded)}
                                                         >
                                                             {expanded ? (
                                                                 <ExpandMoreIcon fontSize="small" />
@@ -1363,8 +1497,11 @@ const RateMasterAdminReport: React.FC = () => {
                     setFilterAnchor(null);
                     setActiveHeader(null);
                 }}
+                columnKey={activeHeader}
                 columnLabel={columns.find((c) => c.key === activeHeader)?.label || activeHeader || undefined}
                 options={filterOptions}
+                rows={radioFilteredRows}
+                columnFilters={columnFilters}
                 selectedValues={activeHeader ? columnFilters[activeHeader] : undefined}
                 onFilterChange={(selected: string[] | undefined) => {
                     if (activeHeader) {
@@ -1444,6 +1581,7 @@ const RateMasterAdminReport: React.FC = () => {
                         onClick={() => {
                             setGrouping(pendingGrouping.filter(Boolean));
                             setExpandedKeys([]);
+                    setExpandedLevels([]);
                             setGroupDialogOpen(false);
                         }}
                     >

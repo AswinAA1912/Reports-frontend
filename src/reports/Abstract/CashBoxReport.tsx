@@ -2582,7 +2582,22 @@ const CashBoxReport: React.FC = () => {
                     setFilterAnchor(null);
                     setActiveHeader(null);
                 }}
+                columnKey={activeHeader}
                 columnLabel={detailedColumns.find((c) => c.key === activeHeader)?.label || activeHeader || undefined}
+                rows={detailedData?.Data || []}
+                columnFilters={columnFilters}
+                valueFormatter={(x, key) => {
+                    if (key === "Account_name") {
+                        return String(
+                            (Number(x.Dr_Amount) > 0
+                                ? x.Credit_Names
+                                : Number(x.Cr_Amount) > 0
+                                ? x.Debit_Names
+                                : x.Account_name) || ""
+                        ).trim();
+                    }
+                    return String(x?.[key] ?? "").trim();
+                }}
                 options={
                     activeHeader && detailedData?.Data
                         ? Array.from(

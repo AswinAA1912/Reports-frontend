@@ -1407,8 +1407,15 @@ const StaffBasedCountReport: React.FC =
                             anchorEl={filterAnchor}
                             open={Boolean(filterAnchor)}
                             onClose={() => setFilterAnchor(null)}
+                            columnKey={activeHeader}
                             columnLabel={activeHeader || undefined}
                             options={filterOptions.map(String)}
+                            rows={rawRows}
+                            columnFilters={headerFilters}
+                            valueFormatter={(row, key) => {
+                                const actualKey = key === "Staff_Name" ? "Created_By" : key;
+                                return String(row?.[actualKey] ?? "-").trim();
+                            }}
                             selectedValues={activeHeader ? headerFilters[activeHeader] : undefined}
                             onFilterChange={(newSelected) => {
                                 if (!activeHeader) return;

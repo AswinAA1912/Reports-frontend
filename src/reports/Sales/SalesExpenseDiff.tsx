@@ -1570,7 +1570,10 @@ const SalesExpenseDiff: React.FC = () => {
                         anchorEl={filterAnchor}
                         open={Boolean(filterAnchor)}
                         onClose={() => setFilterAnchor(null)}
+                        columnKey={activeHeader}
                         columnLabel={activeHeader || undefined}
+                        rows={rawAbstract}
+                        columnFilters={columnFilters}
                         options={
                             activeHeader
                                 ? Array.from(

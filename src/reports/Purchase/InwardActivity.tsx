@@ -1082,6 +1082,8 @@ const InwardActivity: React.FC = () => {
         columnKey={activeHeader}
         columnLabel={columns.find((c) => c.key === activeHeader)?.label || ""}
         options={activeHeaderOptions}
+        rows={rawRows}
+        columnFilters={columnFilters}
         selectedValues={activeHeader ? columnFilters[activeHeader] : undefined}
         onFilterChange={(vals) => {
           if (!activeHeader) return;

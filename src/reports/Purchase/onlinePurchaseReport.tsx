@@ -910,7 +910,10 @@ const OnlinePurchaseReportPage: React.FC = () => {
               anchorEl={filterAnchor}
               open={Boolean(filterAnchor)}
               onClose={() => setFilterAnchor(null)}
+              columnKey={activeHeader}
               columnLabel={activeHeader || undefined}
+              rows={toggleMode === "Abstract" ? rawAbstract : rawExpanded}
+              columnFilters={columnFilters}
               options={
                 activeHeader
                   ? Array.from(

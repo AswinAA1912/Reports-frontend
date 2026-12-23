@@ -1763,12 +1763,15 @@ const CostingReport: React.FC = () => {
                 anchorEl={filterAnchor}
                 open={Boolean(filterAnchor)}
                 onClose={() => setFilterAnchor(null)}
+                columnKey="Stock_Item"
                 columnLabel="Stock Item"
                 options={Array.from(
                     new Set(costingRows.map((x) => x.Stock_Item))
                 )
                     .filter(Boolean)
                     .map(String)}
+                rows={costingRows}
+                columnFilters={columnFilters}
                 selectedValues={stockFilter}
                 onFilterChange={(selected: string[] | undefined) => setStockFilter(selected)}
             />
@@ -1777,6 +1780,7 @@ const CostingReport: React.FC = () => {
                 anchorEl={columnFilterAnchor}
                 open={Boolean(columnFilterAnchor)}
                 onClose={() => setColumnFilterAnchor(null)}
+                columnKey={activeFilterColumn}
                 columnLabel={activeFilterColumn.replace(/_/g, " ")}
                 options={
                     activeFilterColumn
@@ -1791,6 +1795,11 @@ const CostingReport: React.FC = () => {
                               .map(String)
                         : []
                 }
+                rows={costingRows}
+                columnFilters={{
+                    ...columnFilters,
+                    ...(stockFilter !== undefined ? { Stock_Item: stockFilter } : {}),
+                }}
                 selectedValues={
                     activeFilterColumn
                         ? columnFilters[activeFilterColumn]

@@ -1210,8 +1210,11 @@ const LedgerItemWiseDetails: React.FC = () => {
                     setFilterAnchor(null);
                     setActiveHeader(null);
                 }}
+                columnKey={activeHeader}
                 columnLabel={columns.find((c) => c.key === activeHeader)?.label || activeHeader || undefined}
                 options={filterOptions}
+                rows={rows}
+                columnFilters={filters.columnFilters}
                 selectedValues={activeHeader ? filters.columnFilters[activeHeader] : undefined}
                 onFilterChange={(selected: string[] | undefined) => {
                     if (activeHeader) {

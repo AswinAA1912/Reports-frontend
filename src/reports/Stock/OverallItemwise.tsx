@@ -3934,8 +3934,11 @@ const OverallItemwise: React.FC = () => {
                     setFilterAnchor(null);
                     setActiveHeader(null);
                 }}
+                columnKey={activeHeader}
                 columnLabel={itemColumns.find((c) => c.key === activeHeader)?.label || activeHeader || undefined}
                 options={filterOptions}
+                rows={Object.values(itemData).flat()}
+                columnFilters={columnFilters}
                 selectedValues={activeHeader ? columnFilters[activeHeader] : undefined}
                 onFilterChange={(selected: string[] | undefined) => {
                     if (activeHeader) {

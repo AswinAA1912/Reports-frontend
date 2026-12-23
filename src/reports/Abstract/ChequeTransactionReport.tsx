@@ -660,6 +660,7 @@ const ChequeTransactionReport: React.FC = () => {
                     setFilterAnchor(null);
                     setActiveHeader(null);
                 }}
+                columnKey={activeHeader}
                 columnLabel={
                     activeHeader === "creditAccountGet"
                         ? "Party Name"
@@ -669,6 +670,8 @@ const ChequeTransactionReport: React.FC = () => {
                         ? "Cheque No"
                         : activeHeader || undefined
                 }
+                rows={chequeData}
+                columnFilters={columnFilters}
                 options={
                     activeHeader
                         ? Array.from(new Set(chequeData.map((x) => x[activeHeader]))).filter(Boolean).map(String)

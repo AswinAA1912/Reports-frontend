@@ -206,6 +206,51 @@ const formatINR = (value: number) =>
 
 /* ================= COMPONENT ================= */
 
+const buildDynamicColumnsFromData = (
+    rows: any[],
+    baseCols: ColumnConfig[]
+): ColumnConfig[] => {
+    if (!rows || rows.length === 0) return baseCols;
+
+    const existingKeys = new Set(baseCols.map((c) => c.key.toLowerCase()));
+    const next = [...baseCols];
+    let orderIdx = next.length;
+
+    const discoveredKeys = new Set<string>();
+    rows.slice(0, 50).forEach((r) => {
+        if (r && typeof r === "object") {
+            Object.keys(r).forEach((k) => discoveredKeys.add(k));
+        }
+    });
+
+    discoveredKeys.forEach((key) => {
+        if (existingKeys.has(key.toLowerCase())) return;
+        const nonNull = rows
+            .slice(0, 50)
+            .map((r) => r?.[key])
+            .filter((v) => v !== null && v !== undefined && String(v).trim() !== "");
+        const isNum =
+            NUMERIC_KEYS.includes(key) ||
+            (nonNull.length > 0 &&
+                nonNull.every((v) => {
+                    if (typeof v === "number") return !isNaN(v);
+                    const s = String(v).trim();
+                    return !isNaN(Number(s)) && !isNaN(parseFloat(s));
+                }));
+
+        next.push({
+            key,
+            label: key.replace(/_/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()),
+            enabled: false,
+            isNumeric: isNum,
+            order: orderIdx++,
+        });
+        existingKeys.add(key.toLowerCase());
+    });
+
+    return next;
+};
+
 const RateMasterAdminReport: React.FC = () => {
     const today = dayjs().format("YYYY-MM-DD");
     const parentReportName = "RATE MASTER ADMIN";
@@ -288,6 +333,7 @@ const RateMasterAdminReport: React.FC = () => {
 
                     setRawData1(data1);
                     setRawData2(data2);
+                    setColumns((prev) => buildDynamicColumnsFromData(data1, prev));
                 } else {
                     setRawData1([]);
                     setRawData2([]);
@@ -416,7 +462,20 @@ const RateMasterAdminReport: React.FC = () => {
                     });
 
                     loadedCols.sort((a, b) => a.order - b.order);
-                    setColumns(loadedCols);
+                    setColumns((prev) => {
+                        const baseMerged = buildDynamicColumnsFromData(rawData1, loadedCols);
+                        const prevExtra = prev.filter(
+                            (p) => !baseMerged.some((b) => b.key.toLowerCase() === p.key.toLowerCase())
+                        );
+                        return [
+                            ...baseMerged,
+                            ...prevExtra.map((p, idx) => ({
+                                ...p,
+                                enabled: false,
+                                order: baseMerged.length + idx,
+                            })),
+                        ];
+                    });
 
                     const groupCols = loadedCols
                         .filter(c => c.groupBy && c.groupBy > 0)
@@ -461,11 +520,12 @@ const RateMasterAdminReport: React.FC = () => {
         setReportName("");
         setIsMobileTemplate(false);
         setIsEditTemplate(false);
-        setColumns(ALL_COLUMNS_METADATA.map((c, index) => ({
+        const defaultCols: ColumnConfig[] = ALL_COLUMNS_METADATA.map((c, index) => ({
             ...c,
             enabled: DEFAULT_KEYS.includes(c.key),
             order: index
-        })));
+        }));
+        setColumns(buildDynamicColumnsFromData(rawData1, defaultCols));
         setGrouping([]);
         setAggregationMode({});
         setColumnFilters({});
@@ -644,8 +704,15 @@ const RateMasterAdminReport: React.FC = () => {
     }, [radioFilteredRows, columnFilters, derivedColumns]);
 
     const allNumericKeys = useMemo(
-        () => [...NUMERIC_KEYS, ...derivedColumns.map((d) => d.id)],
-        [derivedColumns]
+        () =>
+            Array.from(
+                new Set([
+                    ...NUMERIC_KEYS,
+                    ...columns.filter((c) => c.isNumeric).map((c) => c.key),
+                    ...derivedColumns.map((d) => d.id),
+                ])
+            ),
+        [columns, derivedColumns]
     );
 
     /* ================= NUMERICAL FILTER HOOK ================= */

@@ -905,13 +905,17 @@ const UnitEconomicsAdmin: React.FC = () => {
         setSortConfig(null);
         setColumnFilters({});
         setRangeFilter({});
+        setDerivedColumns([]);
+        setTempDerivedColumns([]);
         setColumns(cols => {
             const defaultEnabled = rateType === "cogs" ? DEFAULT_KEYS_COGS : DEFAULT_KEYS_MIN;
-            return cols.map(c => ({
-                ...c,
-                enabled: defaultEnabled.includes(c.key),
-                groupBy: 0,
-            }));
+            return cols
+                .filter(c => !c.key.startsWith("derived__"))
+                .map(c => ({
+                    ...c,
+                    enabled: defaultEnabled.includes(c.key),
+                    groupBy: 0,
+                }));
         });
         setSettingsAnchor(null);
     };
@@ -970,7 +974,52 @@ const UnitEconomicsAdmin: React.FC = () => {
             const templateCols = res.data?.data?.columns || [];
             const reportInfo = res.data?.data?.reportInfo;
 
-            setColumns(cols => applyTemplateToColumns(cols, templateCols));
+            const rawPreset =
+                reportInfo?.Preset_Config ??
+                reportInfo?.presetConfig ??
+                res.data?.data?.Preset_Config ??
+                res.data?.data?.presetConfig;
+            let parsedPreset: any = null;
+            if (rawPreset) {
+                try {
+                    parsedPreset = typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset;
+                } catch {
+                    parsedPreset = null;
+                }
+            }
+            const restoredDerived: DerivedColumnDefinition[] = Array.isArray(parsedPreset?.derivedColumns)
+                ? parsedPreset.derivedColumns
+                : [];
+            setDerivedColumns(restoredDerived);
+            setTempDerivedColumns(restoredDerived);
+
+            const derivedNameMap = new Map(restoredDerived.map(d => [d.id, d.name]));
+
+            setColumns(cols => {
+                const applied = applyTemplateToColumns(cols, templateCols).map(c => {
+                    if (c.key.startsWith("derived__")) {
+                        return {
+                            ...c,
+                            label: derivedNameMap.get(c.key) || c.label,
+                            isNumeric: true,
+                        };
+                    }
+                    return c;
+                });
+                const existingKeys = new Set(applied.map(c => c.key));
+                let nextOrder = applied.length;
+                const missingDerived = restoredDerived
+                    .filter(d => !existingKeys.has(d.id))
+                    .map(d => ({
+                        key: d.id,
+                        label: d.name,
+                        enabled: true,
+                        isNumeric: true,
+                        order: nextOrder++,
+                        groupBy: 0,
+                    }));
+                return [...applied, ...missingDerived];
+            });
 
             const autoGroups = templateCols
                 .filter((c: any) => c.groupBy > 0 && c.enabled)
@@ -1034,6 +1083,9 @@ const UnitEconomicsAdmin: React.FC = () => {
                 isNumeric: c.isNumeric,
             }));
 
+            const presetConfigPayload =
+                derivedColumns.length > 0 ? { derivedColumns } : null;
+
             if (selectedTemplateId) {
                 await SettingsService.updateReport({
                     reportId: selectedTemplateId,
@@ -1041,6 +1093,7 @@ const UnitEconomicsAdmin: React.FC = () => {
                     reportName: reportName.trim(),
                     mobile: isMobileTemplate ? 1 : 0,
                     columns: payload,
+                    presetConfig: presetConfigPayload,
                 });
                 toast.success("Template Updated Successfully ✅");
             } else {
@@ -1053,6 +1106,7 @@ const UnitEconomicsAdmin: React.FC = () => {
                     expandedColumns: payload,
                     createdBy,
                     mobile: isMobileTemplate ? 1 : 0,
+                    presetConfig: presetConfigPayload,
                 });
                 toast.success("Template Saved Successfully ✅");
             }

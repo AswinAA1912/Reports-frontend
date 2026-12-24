@@ -911,20 +911,25 @@ const OverallStaffReport: React.FC = () => {
                 dataType: c.metric || "qty"
             }));
 
+            const presetConfigPayload =
+                derivedColumns.length > 0 ? { derivedColumns } : null;
+
             if (selectedTemplateId) {
                 await SettingsService.updateReport({
                     reportId: selectedTemplateId,
                     typeId: 1,
                     reportName: reportName.trim(),
                     mobile: isMobileTemplate ? 1 : 0,
-                    columns: payloadColumns
+                    columns: payloadColumns,
+                    presetConfig: presetConfigPayload
                 });
                 await SettingsService.updateReport({
                     reportId: selectedTemplateId,
                     typeId: 2,
                     reportName: reportName.trim(),
                     mobile: isMobileTemplate ? 1 : 0,
-                    columns: payloadColumns
+                    columns: payloadColumns,
+                    presetConfig: presetConfigPayload
                 });
                 toast.success("Template Updated Successfully ✅");
             } else {
@@ -939,7 +944,8 @@ const OverallStaffReport: React.FC = () => {
                     abstractColumns: payloadColumns,
                     expandedColumns: payloadColumns,
                     createdBy,
-                    mobile: isMobileTemplate ? 1 : 0
+                    mobile: isMobileTemplate ? 1 : 0,
+                    presetConfig: presetConfigPayload
                 });
                 toast.success("Template Saved Successfully ✅");
             }
@@ -980,6 +986,25 @@ const OverallStaffReport: React.FC = () => {
                     data.reportInfo.mobile === true
                 );
             }
+
+            const rawPreset =
+                data.reportInfo?.Preset_Config ??
+                data.reportInfo?.presetConfig ??
+                data.Preset_Config ??
+                data.presetConfig;
+            let parsedPreset: any = null;
+            if (rawPreset) {
+                try {
+                    parsedPreset = typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset;
+                } catch {
+                    parsedPreset = null;
+                }
+            }
+            const restoredDerived: DerivedColumnDefinition[] = Array.isArray(parsedPreset?.derivedColumns)
+                ? parsedPreset.derivedColumns
+                : [];
+            setDerivedColumns(restoredDerived);
+            setTempDerivedColumns(restoredDerived);
 
             const templateCols = Array.isArray(data.abstractColumns)
                 ? data.abstractColumns
@@ -1044,6 +1069,8 @@ const OverallStaffReport: React.FC = () => {
         setExpandedVouchers([]);
         setExpandedStaff([]);
         setInvoiceData({});
+        setDerivedColumns([]);
+        setTempDerivedColumns([]);
     };
 
     // Toggle Role column visibility

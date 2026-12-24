@@ -469,6 +469,25 @@ const SalesReport: React.FC = () => {
                 );
             }
 
+            const rawPreset =
+                reportInfo?.Preset_Config ??
+                reportInfo?.presetConfig ??
+                absRes.data?.data?.Preset_Config ??
+                expRes.data?.data?.Preset_Config;
+            let parsedPreset: any = null;
+            if (rawPreset) {
+                try {
+                    parsedPreset = typeof rawPreset === "string" ? JSON.parse(rawPreset) : rawPreset;
+                } catch {
+                    parsedPreset = null;
+                }
+            }
+            const restoredDerived: DerivedColumnDefinition[] = Array.isArray(parsedPreset?.derivedColumns)
+                ? parsedPreset.derivedColumns
+                : [];
+            setDerivedColumns(restoredDerived);
+            setTempDerivedColumns(restoredDerived);
+
             // Reset existing groupings and columns so old template settings are not carried over
             setAbstractGrouping([]);
             setExpandedGrouping([]);
@@ -541,6 +560,14 @@ const SalesReport: React.FC = () => {
         });
 
         const merged = templateBasedCols.map((col) => {
+            if (col.key.startsWith("derived__")) {
+                const matchedDerived = derivedColumns.find((d) => d.id === col.key);
+                return {
+                    ...col,
+                    label: matchedDerived?.name || col.label,
+                    isNumeric: true,
+                };
+            }
             const base = baseCols.find(
                 (b) => b.key.toLowerCase() === col.key.toLowerCase()
             );
@@ -1262,6 +1289,9 @@ const SalesReport: React.FC = () => {
             }));
 
             /* ===== EDIT TEMPLATE ===== */
+            const presetConfigPayload =
+                derivedColumns.length > 0 ? { derivedColumns } : null;
+
             if (selectedTemplateId) {
 
                 await SettingsService.updateReport({
@@ -1269,7 +1299,8 @@ const SalesReport: React.FC = () => {
                     typeId: 1,
                     reportName: reportName.trim(),
                     mobile: isMobileTemplate ? 1 : 0,
-                    columns: abstractPayload
+                    columns: abstractPayload,
+                    presetConfig: presetConfigPayload
                 });
 
                 await SettingsService.updateReport({
@@ -1277,7 +1308,8 @@ const SalesReport: React.FC = () => {
                     typeId: 2,
                     reportName: reportName.trim(),
                     mobile: isMobileTemplate ? 1 : 0,
-                    columns: expandedPayload
+                    columns: expandedPayload,
+                    presetConfig: presetConfigPayload
                 });
 
                 toast.success("Template Updated Successfully ✅");
@@ -1294,7 +1326,8 @@ const SalesReport: React.FC = () => {
                     abstractColumns: abstractPayload,
                     expandedColumns: expandedPayload,
                     createdBy,
-                    mobile: isMobileTemplate ? 1 : 0
+                    mobile: isMobileTemplate ? 1 : 0,
+                    presetConfig: presetConfigPayload
                 });
 
                 toast.success("Template Saved Successfully ✅");

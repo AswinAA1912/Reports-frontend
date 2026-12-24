@@ -63,6 +63,7 @@ export interface StockValuePresetConfig {
     selectedFilters: Record<string, any>;
     selectedLevel2ByType: Record<number, string>;
     stockFilter: "hasValues" | "zero" | "all";
+    derivedColumns?: DerivedColumnDefinition[];
     nameFilter?: string[];
     rangeFilter?: Record<string, [number, number]>;
     sortConfig?: { key: string; direction: "asc" | "desc" } | null;
@@ -961,6 +962,10 @@ const StockValueReport: React.FC = () => {
             sortConfig: config.sortConfig || null,
         };
 
+        const restoredDerived = Array.isArray(config.derivedColumns) ? config.derivedColumns : [];
+        setDerivedColumns(restoredDerived);
+        setTempDerivedColumns(restoredDerived);
+
         if (targetMode !== toggleMode) {
             pendingTemplateRef.current = normalizedConfig;
             setToggleMode(targetMode);
@@ -1053,6 +1058,8 @@ const StockValueReport: React.FC = () => {
         setNameFilter(undefined);
         setNumRangeFilter({});
         setNumSortConfig(null);
+        setDerivedColumns([]);
+        setTempDerivedColumns([]);
         setPage(1);
     };
 
@@ -1083,6 +1090,7 @@ const StockValueReport: React.FC = () => {
                     ? { rangeFilter: numRangeFilter }
                     : {}),
                 ...(numSortConfig ? { sortConfig: numSortConfig } : {}),
+                ...(derivedColumns.length > 0 ? { derivedColumns } : {}),
             };
 
             if (selectedTemplateId && !saveAsNew) {

@@ -223,11 +223,11 @@ const CURRENCY_KEYS = ["Total_Invoice_value", "Amount", "Rate", "Rate_Master_Rat
 const getMasterRate = (row: any): number =>
     Number(
         row?.List_Rate ??
-            row?.Rate_Master_Rate ??
-            row?.Rate_Master ??
-            row?.rate_master_rate ??
-            row?.RateMasterRate ??
-            0
+        row?.Rate_Master_Rate ??
+        row?.Rate_Master ??
+        row?.rate_master_rate ??
+        row?.RateMasterRate ??
+        0
     );
 
 const computeRateDiff = (rate: number, minRate: number): number =>

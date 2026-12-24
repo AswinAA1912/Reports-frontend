@@ -1755,7 +1755,10 @@ const StockValueReport: React.FC = () => {
                             <Table
                                 size="small"
                                 stickyHeader
-                                sx={{ tableLayout: "fixed", width: "100%" }}
+                                sx={{
+                                    tableLayout: derivedColumns.length > 0 ? "auto" : "fixed",
+                                    width: "100%",
+                                }}
                             >
                                 <TableHead
                                     sx={{
@@ -1769,15 +1772,27 @@ const StockValueReport: React.FC = () => {
                                             fontWeight: 700,
                                             fontSize: "0.82rem",
                                             borderBottom: "1px solid #1E3A8A",
+                                            whiteSpace: "nowrap",
                                         },
                                     }}
                                 >
                                     <TableRow>
-                                        <TableCell sx={{ width: 52, textAlign: "center" }} />
-                                        <TableCell sx={{ width: "42%" }}>
+                                        <TableCell sx={{ width: 52, minWidth: 52, textAlign: "center" }} />
+                                        <TableCell
+                                            sx={{
+                                                width: derivedColumns.length > 0 ? "34%" : "42%",
+                                                minWidth: 220,
+                                            }}
+                                        >
                                             {renderNameHeader("Name")}
                                         </TableCell>
-                                        <TableCell sx={{ width: "18%" }} align="right">
+                                        <TableCell
+                                            sx={{
+                                                width: derivedColumns.length > 0 ? "15%" : "18%",
+                                                minWidth: 110,
+                                            }}
+                                            align="right"
+                                        >
                                             <SortableHeaderLabel
                                                 label="Rate Avg"
                                                 columnKey="Rate_Avg"
@@ -1787,7 +1802,13 @@ const StockValueReport: React.FC = () => {
                                                 alwaysShowArrow
                                             />
                                         </TableCell>
-                                        <TableCell sx={{ width: "20%" }} align="right">
+                                        <TableCell
+                                            sx={{
+                                                width: derivedColumns.length > 0 ? "17%" : "20%",
+                                                minWidth: 140,
+                                            }}
+                                            align="right"
+                                        >
                                             <SortableHeaderLabel
                                                 label="Balance"
                                                 columnKey="Bal_Qty"
@@ -1797,7 +1818,13 @@ const StockValueReport: React.FC = () => {
                                                 alwaysShowArrow
                                             />
                                         </TableCell>
-                                        <TableCell sx={{ width: "20%" }} align="right">
+                                        <TableCell
+                                            sx={{
+                                                width: derivedColumns.length > 0 ? "18%" : "20%",
+                                                minWidth: 150,
+                                            }}
+                                            align="right"
+                                        >
                                             <SortableHeaderLabel
                                                 label="Closing Value"
                                                 columnKey="Closing_Value"
@@ -1810,7 +1837,14 @@ const StockValueReport: React.FC = () => {
                                             />
                                         </TableCell>
                                         {derivedColumns.map((col) => (
-                                            <TableCell key={col.id} align="right">
+                                            <TableCell
+                                                key={col.id}
+                                                align="right"
+                                                sx={{
+                                                    width: `${Math.max(10, Math.floor(16 / derivedColumns.length))}%`,
+                                                    minWidth: 120,
+                                                }}
+                                            >
                                                 <SortableHeaderLabel
                                                     label={col.name}
                                                     columnKey={col.id}

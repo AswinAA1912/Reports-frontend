@@ -113,9 +113,14 @@ export interface SalesInvoicePaidItem {
 }
 
 export const salesInvoicePaymentDetailsService = {
-    getPaidDetails: (params?: { fromDate?: string; toDate?: string }) =>
+    getPaidDetails: (params?: { Fromdate?: string; Todate?: string; fromDate?: string; toDate?: string }) =>
         axios.get<{ success: boolean; data: SalesInvoicePaidItem[] }>(
             `${getBaseURL()}api/reports/externalAPI/SalesReportPaymentDetails`,
-            { params }
+            {
+                params: {
+                    Fromdate: params?.Fromdate ?? params?.fromDate,
+                    Todate: params?.Todate ?? params?.toDate,
+                },
+            }
         ),
 };

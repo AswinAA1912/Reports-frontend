@@ -559,8 +559,8 @@ const OnlineSalesReportLOL: React.FC = () => {
                 Todate: filters.Date.to,
             }),
             salesInvoicePaymentDetailsService.getPaidDetails({
-                fromDate: filters.Date.from,
-                toDate: filters.Date.to,
+                Fromdate: filters.Date.from,
+                Todate: filters.Date.to,
             }).catch((err) => {
                 console.error("Failed to load payment status details", err);
                 return { data: { success: false, data: [] as SalesInvoicePaidItem[] } };

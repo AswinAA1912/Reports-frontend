@@ -64,7 +64,7 @@ export const getCascadingFilterOptions = (
     const val = valueFormatter
       ? valueFormatter(row, columnKey)
       : String(row?.[columnKey] ?? "").trim();
-    if (val !== "") unique.add(val);
+    unique.add(val);
   });
 
   return Array.from(unique).sort((a, b) =>
@@ -91,6 +91,14 @@ export const HeaderFilterMenu: React.FC<HeaderFilterMenuProps> = ({
   onApplyDate,
 }) => {
   const [searchText, setSearchText] = useState("");
+
+  const effectiveOptions = useMemo(() => {
+    if (isDateColumn) return options;
+    if (rows && columnKey && columnFilters) {
+      return getCascadingFilterOptions(rows, columnKey, columnFilters, valueFormatter);
+    }
+    return options;
+  }, [isDateColumn, rows, columnKey, columnFilters, valueFormatter, options]);
 
   const handleClose = () => {
     setSearchText("");
@@ -161,16 +169,13 @@ export const HeaderFilterMenu: React.FC<HeaderFilterMenuProps> = ({
     );
   }
 
-  const effectiveOptions = useMemo(() => {
-    if (rows && columnKey && columnFilters) {
-      return getCascadingFilterOptions(rows, columnKey, columnFilters, valueFormatter);
-    }
-    return options;
-  }, [rows, columnKey, columnFilters, valueFormatter, options]);
+  const hasLiteralDash = effectiveOptions.includes("-");
+  const getDisplayLabel = (val: string) =>
+    val === "" ? (hasLiteralDash ? "(Empty)" : "-") : val;
 
   // String / Categorical Options Mode
   const filteredOptions = effectiveOptions.filter((val) =>
-    String(val).toLowerCase().includes(searchText.toLowerCase())
+    getDisplayLabel(val).toLowerCase().includes(searchText.toLowerCase())
   );
 
   const isAllSelected =
@@ -282,9 +287,10 @@ export const HeaderFilterMenu: React.FC<HeaderFilterMenuProps> = ({
           ) : (
             filteredOptions.map((val) => {
               const checked = isItemChecked(val);
+              const label = getDisplayLabel(val);
               return (
                 <MenuItem
-                  key={val}
+                  key={val === "" ? "__EMPTY__" : val}
                   dense
                   onClick={() => handleToggleItem(val)}
                   sx={{
@@ -300,8 +306,8 @@ export const HeaderFilterMenu: React.FC<HeaderFilterMenuProps> = ({
                     checked={checked}
                     sx={{ p: 0.5, mr: 1, color: "#1E3A8A", "&.Mui-checked": { color: "#1E3A8A" } }}
                   />
-                  <Typography variant="body2" noWrap title={val} sx={{ fontSize: "0.82rem" }}>
-                    {val}
+                  <Typography variant="body2" noWrap title={label} sx={{ fontSize: "0.82rem" }}>
+                    {label}
                   </Typography>
                 </MenuItem>
               );

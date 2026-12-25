@@ -763,9 +763,7 @@ const StockDifferenceReport: React.FC = () => {
             } else if (activeHeader === "Created_At") {
                 v = formatDateTime(v);
             }
-            if (v !== null && v !== undefined && String(v).trim() !== "") {
-                uniqueVals.add(String(v));
-            }
+            uniqueVals.add(v !== null && v !== undefined ? String(v).trim() : "");
         });
 
         return Array.from(uniqueVals);

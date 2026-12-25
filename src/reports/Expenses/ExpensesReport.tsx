@@ -1507,12 +1507,11 @@ const ExpensesReport = () => {
                                 }}
                                 renderGroupDetails={(grp) => {
                                     if (!data || !section) return null;
-                                    const targetId = String(grp.Group_Id ?? "").trim();
-                                    const targetName = String(grp.Group_Name ?? "").trim().toLowerCase();
+                                    const { ids, names } = getDescendantGroupKeys(grp);
                                     const directGroups = (section.groups || []).filter((g: any) => {
                                         const gid = String(g.groupId ?? "").trim();
                                         const gname = String(g.name ?? "").trim().toLowerCase();
-                                        return (gid && gid === targetId) || (gname && gname === targetName);
+                                        return (gid && ids.has(gid)) || (gname && names.has(gname));
                                     });
 
                                     if (directGroups.length === 0) {

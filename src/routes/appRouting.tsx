@@ -30,6 +30,7 @@ import StaffBasedReport from "../reports/StaffBased/staffBasedReport";
 import LOSStaffBasedReport from "../reports/StaffBased/LOSstaffBasedReport";
 import ExpensesReport from "../reports/Expenses/ExpensesReport";
 import CostingReport from "../reports/Expenses/CostingReport";
+import DirectExpenseCostingReport from "../reports/Expenses/DirectExpenseCostingReport";
 import OutstandingReport from "../reports/Expenses/outstandingReport";
 import AccountingOutstandingReport from "../reports/Expenses/AccountingOutstandingReport";
 import PendingOutstandingReport from "../reports/Expenses/PendingOutstandingReport";
@@ -104,6 +105,7 @@ const URLSyncHandler: React.FC<{ setActiveCategory: (cat: string) => void }> = (
       "/inwardactivity": "Inward Activity",
       "/inward-activity": "Inward Activity",
       "/pendingPurchaseOrder": "Pending Purchase Order",
+      "/directExpenseCosting": "Direct Expense Costing Report",
       "/salesExpenseDiff": "Sales Expense Diff",
       "/conversionReport": "Conversion Report",
       "/turnoverRatioReport": "Turnover Ratio Report",
@@ -476,6 +478,17 @@ const AppRouting: React.FC<AppRoutingProps> = ({
             <RequireAuth>
               <AppLayout fullWidth>
                 <CostingReport />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/directExpenseCosting"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <DirectExpenseCostingReport />
               </AppLayout>
             </RequireAuth>
           }

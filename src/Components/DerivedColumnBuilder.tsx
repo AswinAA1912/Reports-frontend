@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
+    Autocomplete,
     Box,
     Button,
     Chip,
@@ -152,8 +153,6 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
     onOpenPopup,
     hideTrigger = false,
 }) => {
-    const defaultColKey = availableColumns[0]?.key || "";
-
     const [internalPopupOpen, setInternalPopupOpen] = useState(false);
     const popupOpen = controlledOpen !== undefined ? controlledOpen : internalPopupOpen;
     const handleOpenPopup = () => {
@@ -170,17 +169,42 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
             setInternalPopupOpen(false);
         }
     };
+    const [editingId, setEditingId] = useState<string | null>(null);
     const [colName, setColName] = useState("");
     const [baseOperand, setBaseOperand] = useState<FormulaOperand>({
         type: "column",
-        columnKey: defaultColKey,
+        columnKey: "",
     });
     const [steps, setSteps] = useState<FormulaStep[]>([
         {
             operator: "/",
-            operand: { type: "column", columnKey: defaultColKey },
+            operand: { type: "column", columnKey: "" },
         },
     ]);
+
+    const handleSelectForEdit = (def: DerivedColumnDefinition) => {
+        setEditingId(def.id);
+        setColName(def.name);
+        setBaseOperand({ ...def.baseOperand });
+        setSteps(
+            def.steps.map((s) => ({
+                operator: s.operator,
+                operand: { ...s.operand },
+            }))
+        );
+    };
+
+    const handleCancelEdit = () => {
+        setEditingId(null);
+        setColName("");
+        setBaseOperand({ type: "column", columnKey: "" });
+        setSteps([
+            {
+                operator: "/",
+                operand: { type: "column", columnKey: "" },
+            },
+        ]);
+    };
 
     const selectableColumns = useMemo(() => {
         const existingIds = new Set(availableColumns.map((c) => c.key));
@@ -189,6 +213,38 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
             .map((d) => ({ key: d.id, label: d.name, isNumeric: true }));
         return [...availableColumns, ...extraDerived];
     }, [availableColumns, derivedColumns]);
+
+    useEffect(() => {
+        const validKeys = new Set(selectableColumns.map((c) => c.key));
+        setBaseOperand((prev) =>
+            prev.type === "column" && prev.columnKey && !validKeys.has(prev.columnKey)
+                ? { ...prev, columnKey: "" }
+                : prev
+        );
+        setSteps((prev) => {
+            let changed = false;
+            const next = prev.map((s) => {
+                if (
+                    s.operand.type === "column" &&
+                    s.operand.columnKey &&
+                    !validKeys.has(s.operand.columnKey)
+                ) {
+                    changed = true;
+                    return { ...s, operand: { ...s.operand, columnKey: "" } };
+                }
+                return s;
+            });
+            return changed ? next : prev;
+        });
+    }, [selectableColumns]);
+
+    const isFormulaComplete = useMemo(() => {
+        const baseOk = baseOperand.type === "number" || Boolean(baseOperand.columnKey);
+        const stepsOk = steps.every(
+            (s) => s.operand.type === "number" || Boolean(s.operand.columnKey)
+        );
+        return baseOk && stepsOk;
+    }, [baseOperand, steps]);
 
     const previewFormulaText = useMemo(() => {
         let expr = formatOperandLabel(baseOperand, selectableColumns);
@@ -214,7 +270,7 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
             ...prev,
             {
                 operator: "+",
-                operand: { type: "column", columnKey: selectableColumns[0]?.key || "" },
+                operand: { type: "column", columnKey: "" },
             },
         ]);
     };
@@ -226,6 +282,25 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
     const handleSaveDerivedColumn = () => {
         const trimmed = colName.trim();
         if (!trimmed) return;
+
+        if (editingId) {
+            const updated = derivedColumns.map((d) =>
+                d.id === editingId
+                    ? {
+                          ...d,
+                          name: trimmed,
+                          baseOperand: { ...baseOperand },
+                          steps: steps.map((s) => ({
+                              operator: s.operator,
+                              operand: { ...s.operand },
+                          })),
+                      }
+                    : d
+            );
+            onChangeDerivedColumns(updated);
+            handleCancelEdit();
+            return;
+        }
 
         const slug = trimmed
             .toLowerCase()
@@ -244,7 +319,7 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
         };
 
         onChangeDerivedColumns([...derivedColumns, newDef]);
-        setColName("");
+        handleCancelEdit();
     };
 
     const renderOperandEditor = (
@@ -261,7 +336,7 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
                     const nextType = e.target.value as "column" | "number";
                     onChange(
                         nextType === "column"
-                            ? { type: "column", columnKey: selectableColumns[0]?.key || "" }
+                            ? { type: "column", columnKey: "" }
                             : { type: "number", numberValue: "" }
                     );
                 }}
@@ -280,11 +355,16 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
                     value={
                         selectableColumns.some((c) => c.key === operand.columnKey)
                             ? operand.columnKey
-                            : selectableColumns[0]?.key || ""
+                            : ""
                     }
                     onChange={(e) => onChange({ type: "column", columnKey: e.target.value })}
+                    InputLabelProps={{ shrink: true }}
+                    SelectProps={{ displayEmpty: true }}
                     sx={{ bgcolor: "#fff", "& .MuiInputBase-input": { fontSize: "0.75rem" } }}
                 >
+                    <MenuItem value="" sx={{ fontSize: "0.78rem", color: "#94a3b8" }}>
+                        <em>Select Column</em>
+                    </MenuItem>
                     {selectableColumns.map((col) => (
                         <MenuItem key={col.key} value={col.key} sx={{ fontSize: "0.78rem" }}>
                             {col.label}
@@ -325,14 +405,52 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
                 </Typography>
             </Box>
 
-            <TextField
+            <Autocomplete
+                freeSolo
                 size="small"
                 fullWidth
-                label="Derived Column Name"
-                placeholder="e.g. Stock Coverage"
-                value={colName}
-                onChange={(e) => setColName(e.target.value)}
-                InputLabelProps={{ shrink: true }}
+                openOnFocus={derivedColumns.length > 0}
+                forcePopupIcon={derivedColumns.length > 0}
+                options={derivedColumns}
+                getOptionLabel={(opt) => (typeof opt === "string" ? opt : opt.name)}
+                value={
+                    editingId
+                        ? derivedColumns.find((d) => d.id === editingId) ?? colName
+                        : colName
+                }
+                inputValue={colName}
+                onInputChange={(_, newInputValue, reason) => {
+                    if (reason === "input" || reason === "clear") {
+                        setColName(newInputValue);
+                        if (reason === "clear") {
+                            handleCancelEdit();
+                        }
+                    }
+                }}
+                onChange={(_, newValue) => {
+                    if (newValue && typeof newValue !== "string") {
+                        handleSelectForEdit(newValue);
+                    } else if (!newValue) {
+                        handleCancelEdit();
+                    }
+                }}
+                renderOption={(props, option) => (
+                    <li {...props} key={option.id} style={{ fontSize: "0.78rem" }}>
+                        {option.name}
+                    </li>
+                )}
+                renderInput={(params) => (
+                    <TextField
+                        {...params}
+                        label="Derived Column Name"
+                        placeholder={
+                            derivedColumns.length > 0
+                                ? "Enter new name or select existing to edit"
+                                : "e.g. Stock Coverage"
+                        }
+                        InputLabelProps={{ shrink: true }}
+                    />
+                )}
                 sx={{ mb: 1.25, bgcolor: "#fff" }}
             />
 
@@ -404,7 +522,7 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
                 <Button
                     size="small"
                     variant="contained"
-                    disabled={!colName.trim()}
+                    disabled={!colName.trim() || !isFormulaComplete}
                     onClick={handleSaveDerivedColumn}
                     sx={{
                         textTransform: "none",
@@ -413,8 +531,19 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
                         flex: 1,
                     }}
                 >
-                    Add to Grid
+                    {editingId ? "Update Column" : "Add to Grid"}
                 </Button>
+                {editingId && (
+                    <Button
+                        size="small"
+                        variant="outlined"
+                        color="inherit"
+                        onClick={handleCancelEdit}
+                        sx={{ textTransform: "none", fontSize: "0.74rem" }}
+                    >
+                        Cancel Edit
+                    </Button>
+                )}
             </Box>
 
             <Box sx={{ mt: 1, p: 0.85, bgcolor: "#fff", borderRadius: 1, border: "1px dashed #cbd5e1" }}>
@@ -440,16 +569,21 @@ export const DerivedColumnBuilder: React.FC<DerivedColumnBuilderProps> = ({
                                 key={d.id}
                                 size="small"
                                 label={d.name}
-                                onDelete={() =>
+                                onClick={() => handleSelectForEdit(d)}
+                                onDelete={() => {
+                                    if (editingId === d.id) {
+                                        handleCancelEdit();
+                                    }
                                     onChangeDerivedColumns(
                                         derivedColumns.filter((item) => item.id !== d.id)
-                                    )
-                                }
+                                    );
+                                }}
                                 sx={{
-                                    bgcolor: "#e0e7ff",
-                                    color: "#1E3A8A",
+                                    bgcolor: editingId === d.id ? "#1E3A8A" : "#e0e7ff",
+                                    color: editingId === d.id ? "#fff" : "#1E3A8A",
                                     fontWeight: 600,
                                     fontSize: "0.72rem",
+                                    cursor: "pointer",
                                 }}
                             />
                         ))}

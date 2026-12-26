@@ -543,11 +543,14 @@ const TurnoverRatioReport: React.FC = () => {
                         (s, r) => s + (r.Bal_Qty > 0 ? r.Bal_Qty : 0),
                         0
                     );
-                    const availableDays = calculateStockAvailableDays(
-                        { Y1: y1, M6: m6, M2: m2, LM: lm, M3: m3, M9: m9, Bal_Qty: totalCurrentStock },
-                        enabledSalesKeys,
-                        salesDivisor ?? 30
+                    const totalAvailableDays = items.reduce(
+                        (s, r) => s + (Number(r.Stock_Available_Days) || 0),
+                        0
                     );
+                    const availableDays =
+                        items.length > 0
+                            ? Number((totalAvailableDays / items.length).toFixed(2))
+                            : 0;
                     const statusInfo = getStockStatusInfo(availableDays);
                     const nodeKey = parentKey ? `${parentKey}__${key}:${groupValue}` : `${key}:${groupValue}`;
                     const children =

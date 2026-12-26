@@ -24,6 +24,7 @@ import {
 } from "@mui/material";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import GroupWorkIcon from "@mui/icons-material/GroupWork";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import { SettingsService } from "../../services/reportSettings.services";
 import { toast } from "react-toastify";
 import dayjs from "dayjs";
@@ -1095,7 +1096,12 @@ const CostingReport: React.FC = () => {
                                                 cursor: "pointer",
                                             }}
                                         >
-                                            {groupCol.replace(/_/g, " ")}
+                                            <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                                                <span>{groupCol.replace(/_/g, " ")}</span>
+                                                {columnFilters[groupCol] !== undefined && (
+                                                    <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                )}
+                                            </Box>
                                         </TableCell>
                                     ))}
 
@@ -1114,7 +1120,12 @@ const CostingReport: React.FC = () => {
                                             border: "1px solid #2247b5",
                                         }}
                                     >
-                                        Stock Item
+                                        <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                                            <span>Stock Item</span>
+                                            {stockFilter !== undefined && (
+                                                <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                            )}
+                                        </Box>
                                     </TableCell>
 
                                     {/* TOTAL */}

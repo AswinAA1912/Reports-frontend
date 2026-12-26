@@ -31,6 +31,7 @@ import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import {
     DndContext,
     closestCenter,
@@ -1184,14 +1185,15 @@ const ShetSheetReport: React.FC = () => {
                                                                 columnKey={col.key}
                                                                 sortConfig={numSortConfig}
                                                                 onSort={handleNumSort}
+                                                                isFiltered={isFiltered}
                                                                 onOpenFilter={(e) => openNumFilter(e, col.key)}
                                                             />
                                                         ) : (
                                                             <Box display="flex" alignItems="center" justifyContent="space-between">
-                                                                <Typography variant="caption" sx={{ fontWeight: "bold", fontSize: "0.78rem", color: "#fff" }}>
-                                                                    {col.label}
+                                                                <Typography variant="caption" sx={{ fontWeight: "bold", fontSize: "0.78rem", color: "#fff", display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                                                                    <span>{col.label}</span>
                                                                     {isFiltered && (
-                                                                        <Chip label="•" size="small" sx={{ ml: 0.5, height: 14, width: 14, p: 0, bgcolor: "#f59e0b", color: "#fff" }} />
+                                                                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
                                                                     )}
                                                                 </Typography>
                                                                 <IconButton

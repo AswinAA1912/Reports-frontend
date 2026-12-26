@@ -1088,6 +1088,7 @@ const AccountingOutstandingReport: React.FC = () => {
                                                             columnKey={c.key}
                                                             sortConfig={numSortConfig}
                                                             onSort={handleNumSort}
+                                                            isFiltered={Boolean(filters.columnFilters[c.key] !== undefined || numRangeFilter?.[c.key])}
                                                             onOpenFilter={e => openNumFilter(e, c.key)}
                                                         />
                                                     ) : (
@@ -1096,7 +1097,12 @@ const AccountingOutstandingReport: React.FC = () => {
                                                             alignItems="center"
                                                             justifyContent="space-between"
                                                         >
-                                                            <span>{c.label}</span>
+                                                            <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                                                                <span>{c.label}</span>
+                                                                {filters.columnFilters[c.key] !== undefined && (
+                                                                    <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                                )}
+                                                            </Box>
 
                                                             <IconButton
                                                                 size="small"

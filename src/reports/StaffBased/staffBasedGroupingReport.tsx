@@ -2365,11 +2365,17 @@ const StaffBasedGroupingReport: React.FC = () => {
                                                                     setSortConfig({ key: null, order: "asc" });
                                                                     handleNumSort(key);
                                                                 }}
+                                                                isFiltered={Boolean(filters.columnFilters[c.key] !== undefined || numRangeFilter?.[c.key])}
                                                                 onOpenFilter={(e) => openNumFilter(e, c.key)}
                                                                 disableLabelFilterClick={isQtyHeader}
                                                             />
                                                         ) : (
-                                                            c.label
+                                                            <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                                                                <span>{c.label}</span>
+                                                                {filters.columnFilters[c.key] !== undefined && (
+                                                                    <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                                )}
+                                                            </Box>
                                                         )}
                                                     </Box>
                                                 </Box>

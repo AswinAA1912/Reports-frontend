@@ -243,7 +243,7 @@ const BatchwiseStockReport: React.FC = () => {
 
     /* ===== BATCH TRANSACTION POPUP MODAL STATES ===== */
     const [batchModalOpen, setBatchModalOpen] = useState(false);
-    const [selectedBatchItem, setSelectedBatchItem] = useState<{
+    const [selectedBatchItem] = useState<{
         productId: string | number;
         productName: string;
         batchNo: string;
@@ -776,27 +776,25 @@ const BatchwiseStockReport: React.FC = () => {
         }
 
         const isGodown = Boolean(isExpanded || row.godownId);
-        const godownId = isGodown ? (row.godownId || selectedGodownId || "10") : undefined;
+        const godownId = isGodown ? (row.godownId || selectedGodownId || "10") : "";
         const matchedGodown = godowns.find((g) => String(g.Godown_Id) === String(godownId));
-        const godownName = row.godownName || (matchedGodown ? matchedGodown.Godown_Name : (isGodown ? "Main Location" : undefined));
+        const godownName =
+            row.godownName || (matchedGodown ? matchedGodown.Godown_Name : isGodown ? "Main Location" : "");
 
-        setSelectedBatchItem({
-            productId: row.productId,
-            productName: row.itemName,
+        const params = new URLSearchParams({
+            productId: String(row.productId || ""),
+            productName: String(row.itemName || "Item Details"),
             batchNo: displayBatch,
             apiBatch,
-            godownId,
-            godownName,
-            isGodownWise: Boolean(isGodown && godownId),
+            godownId: String(godownId || ""),
+            godownName: String(godownName || ""),
+            isGodownWise: isGodown && godownId ? "1" : "0",
+            fromDate: String(fromDate || ""),
+            toDate: String(toDate || ""),
+            qtyMode: String(qtyMode || "qty"),
         });
 
-        setBatchFromDate(fromDate);
-        setBatchToDate(toDate);
-        setTempBatchFromDate(fromDate);
-        setTempBatchToDate(toDate);
-        setIsBatchDateCustom(false);
-        setBatchDateAnchorEl(null);
-        setBatchModalOpen(true);
+        window.open(`/batchwisestock/item-details?${params.toString()}`, "_blank");
     };
 
     /* ===== PROCESSED BATCH LEDGER (SORTED BY DATE) ===== */

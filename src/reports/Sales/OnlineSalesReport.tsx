@@ -691,6 +691,10 @@ const OnlineSalesReportPage: React.FC = () => {
                       columnKey={col.key}
                       sortConfig={toggleMode === "Abstract" ? absSortConfig : expSortConfig}
                       onSort={toggleMode === "Abstract" ? handleAbsSort : handleExpSort}
+                      isFiltered={Boolean(
+                        columnFilters[col.key] !== undefined ||
+                        (toggleMode === "Abstract" ? absRangeFilter?.[col.key] : expRangeFilter?.[col.key])
+                      )}
                       onOpenFilter={(e) => {
                         if (toggleMode === "Abstract") {
                           openAbsFilter(e, col.key);
@@ -700,7 +704,14 @@ const OnlineSalesReportPage: React.FC = () => {
                       }}
                     />
                   ) : (
-                    col.label
+                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                      <span>{col.label}</span>
+                      {(col.key === "Ledger_Date"
+                        ? columnFilters.Ledger_Date?.from !== today || columnFilters.Ledger_Date?.to !== today
+                        : columnFilters[col.key] !== undefined) && (
+                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                      )}
+                    </Box>
                   )}
                 </TableCell>
               ))}

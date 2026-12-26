@@ -1217,7 +1217,12 @@ const PurchaseOrder: React.FC = () => {
                                                 setFilterAnchor(e.currentTarget);
                                             }}
                                         >
-                                            {c.label}
+                                            <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                                                <span>{c.label}</span>
+                                                {filters.columnFilters[c.key] !== undefined && (
+                                                    <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                )}
+                                            </Box>
                                         </TableCell>
                                     ))}
                                 </TableRow>

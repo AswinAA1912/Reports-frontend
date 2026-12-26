@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 
 import dayjs from "dayjs";
 import jsPDF from "jspdf";
@@ -713,7 +714,12 @@ const PendingInvoiceReport: React.FC = () => {
                                                 sx={{ ...headerStyle, cursor: "pointer" }}
                                                 onClick={(e) => setAccountFilterAnchor(e.currentTarget)}
                                             >
-                                                Account Name
+                                                <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                                                    <span>Account Name</span>
+                                                    {selectedAccountNames !== undefined && (
+                                                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                    )}
+                                                </Box>
                                             </TableCell>
                                             <TableCell sx={{ ...headerStyle, width: "110px" }}>Invoice Date</TableCell>
                                             <TableCell sx={{ ...headerStyle, width: "160px" }}>Invoice No</TableCell>

@@ -23,6 +23,7 @@ import SettingsIcon from "@mui/icons-material/Settings";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import ArrowDropUpIcon from "@mui/icons-material/ArrowDropUp";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import {
   DndContext,
   PointerSensor,
@@ -874,6 +875,7 @@ const InwardActivity: React.FC = () => {
                             columnKey={col.key}
                             sortConfig={numSortConfig}
                             onSort={handleNumSort}
+                            isFiltered={isFiltered}
                             onOpenFilter={(e) => openNumFilter(e, col.key)}
                           />
                         ) : (
@@ -894,6 +896,9 @@ const InwardActivity: React.FC = () => {
                             >
                               {col.label}
                             </span>
+                            {isFiltered && (
+                              <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff", ml: 0.3 }} />
+                            )}
                             <IconButton
                               size="small"
                               sx={{ p: 0, color: "#fff" }}

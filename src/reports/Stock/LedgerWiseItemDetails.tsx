@@ -4,6 +4,7 @@ import { NumericalFilterMenu } from "../../Components/NumericalFilterMenu";
 import { SortableHeaderLabel } from "../../Components/SortableHeaderLabel";
 import { useSearchParams } from "react-router-dom";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import {
     Box,
     Table,
@@ -1059,10 +1060,16 @@ const LedgerItemWiseDetails: React.FC = () => {
                                                     columnKey={c.key}
                                                     sortConfig={numSortConfig}
                                                     onSort={handleNumSort}
+                                                    isFiltered={Boolean(filters.columnFilters?.[c.key] || numRangeFilter?.[c.key])}
                                                     onOpenFilter={(e) => openNumFilter(e, c.key)}
                                                 />
                                             ) : (
-                                                c.label
+                                                <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                                                    <span>{c.label}</span>
+                                                    {filters.columnFilters?.[c.key] !== undefined && (
+                                                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                    )}
+                                                </Box>
                                             )}
                                         </TableCell>
                                     ))}

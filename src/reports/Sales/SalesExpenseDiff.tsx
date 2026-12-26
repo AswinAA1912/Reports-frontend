@@ -1197,10 +1197,16 @@ const SalesExpenseDiff: React.FC = () => {
                                                         columnKey={col.key}
                                                         sortConfig={numSortConfig}
                                                         onSort={handleNumSort}
+                                                        isFiltered={Boolean(columnFilters[col.key] !== undefined || numRangeFilter?.[col.key])}
                                                         onOpenFilter={(e) => openNumFilter(e, col.key)}
                                                     />
                                                 ) : (
-                                                    col.label
+                                                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                                                        <span>{col.label}</span>
+                                                        {col.key !== "Ledger_Date" && columnFilters[col.key] !== undefined && (
+                                                            <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                        )}
+                                                    </Box>
                                                 )}
                                             </TableCell>
                                         ))}

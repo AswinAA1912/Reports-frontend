@@ -40,6 +40,7 @@ import FileDownloadIcon from "@mui/icons-material/FileDownload";
 import TableChartIcon from "@mui/icons-material/TableChart";
 import PersonIcon from "@mui/icons-material/Person";
 import FunctionsIcon from "@mui/icons-material/Functions";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import dayjs from "dayjs";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
@@ -2653,6 +2654,9 @@ const OverallStaffReport: React.FC = () => {
                                         >
                                             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 0.5 }}>
                                                 <span>STAFF NAME</span>
+                                                {selectedStaffFilters !== undefined && (
+                                                    <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                )}
                                             </Box>
                                         </TableCell>
 

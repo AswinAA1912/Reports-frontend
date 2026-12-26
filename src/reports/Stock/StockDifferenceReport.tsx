@@ -33,6 +33,7 @@ import { NumericalFilterMenu } from "../../Components/NumericalFilterMenu";
 import { SortableHeaderLabel } from "../../Components/SortableHeaderLabel";
 import { useNumericalFilter } from "../../hooks/useNumericalFilter";
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import ArrowDropUpIcon from "@mui/icons-material/ArrowDropUp";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -1104,12 +1105,16 @@ const StockDifferenceReport: React.FC = () => {
                                                 columnKey={c.key}
                                                 sortConfig={numSortConfig}
                                                 onSort={handleNumSort}
+                                                isFiltered={Boolean(columnFilters[c.key])}
                                                 onOpenFilter={(e) => openNumFilter(e, c.key)}
                                             />
                                         ) : (
                                             <Box display="flex" alignItems="center" justifyContent="space-between">
-                                                <Box sx={{ display: "flex", alignItems: "center" }}>
-                                                    {c.label}
+                                                <Box sx={{ display: "flex", alignItems: "center", gap: 0.4 }}>
+                                                    <span>{c.label}</span>
+                                                    {columnFilters[c.key] !== undefined && (
+                                                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                    )}
                                                 </Box>
                                                 <IconButton
                                                     size="small"

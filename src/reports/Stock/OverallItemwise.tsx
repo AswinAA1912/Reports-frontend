@@ -3309,7 +3309,12 @@ const OverallItemwise: React.FC = () => {
                                                 onClick={(e) => handleHeaderClick(e, col.key)}
                                             >
                                                 <Box display="flex" alignItems="center" justifyContent="space-between" gap={0.5}>
-                                                    <span>{col.label}</span>
+                                                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                                                        <span>{col.label}</span>
+                                                        {columnFilters[col.key] !== undefined && (
+                                                            <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                        )}
+                                                    </Box>
                                                 </Box>
                                             </TableCell>
                                         );

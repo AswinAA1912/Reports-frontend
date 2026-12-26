@@ -1328,9 +1328,12 @@ const UnitEconomicsAdmin: React.FC = () => {
                                                         e.stopPropagation();
                                                         openFilter(e, col.key);
                                                     }}
-                                                    style={{ cursor: "pointer" }}
+                                                    style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}
                                                 >
                                                     {col.label}
+                                                    {(columnFilters[col.key] !== undefined || rangeFilter?.[col.key]) && (
+                                                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                    )}
                                                 </span>
                                                 <Box
                                                     component="span"

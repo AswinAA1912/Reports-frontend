@@ -18,6 +18,7 @@ import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import FunctionsIcon from "@mui/icons-material/Functions";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import dayjs from "dayjs";
 import AppLayout from "../../Layout/appLayout";
 import PageHeader from "../../Layout/PageHeader";
@@ -446,7 +447,14 @@ const UnitEconomicsReportPage: React.FC = () => {
                 <TableRow>
                   <TableCell sx={headStyle}>S.No</TableCell>
                   <TableCell sx={headStyle} onClick={(e) => openFilter(e, "Date")}>Date</TableCell>
-                  <TableCell sx={headStyle} onClick={(e) => openFilter(e, "Product")}>Product</TableCell>
+                  <TableCell sx={headStyle} onClick={(e) => openFilter(e, "Product")}>
+                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                      <span>Product</span>
+                      {filters.Product !== undefined && (
+                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                      )}
+                    </Box>
+                  </TableCell>
                   <TableCell align="right" sx={headStyle}>
                     {renderHeader("Quantity", "Bill_Qty")}
                   </TableCell>

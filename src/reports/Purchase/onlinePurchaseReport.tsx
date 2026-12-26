@@ -548,7 +548,12 @@ const OnlinePurchaseReportPage: React.FC = () => {
                   }}
                   onClick={(e) => handleHeaderClick(e, col.key)}
                 >
-                  {col.label}
+                  <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                    <span>{col.label}</span>
+                    {col.key !== "Ledger_Date" && columnFilters[col.key] !== undefined && (
+                      <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                    )}
+                  </Box>
                 </TableCell>
               ))}
             </TableRow>

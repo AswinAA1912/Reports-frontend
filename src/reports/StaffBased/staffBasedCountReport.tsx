@@ -1269,9 +1269,15 @@ const StaffBasedCountReport: React.FC =
                                                                     color: "#fff",
                                                                     fontSize: "0.75rem",
                                                                     fontWeight: 600,
+                                                                    display: "inline-flex",
+                                                                    alignItems: "center",
+                                                                    gap: 0.4,
                                                                 }}
                                                             >
-                                                                {c.label}
+                                                                <span>{c.label}</span>
+                                                                {(headerFilters[c.key] !== undefined || (c.isNumeric && numRangeFilter?.[c.key])) && (
+                                                                    <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                                )}
                                                             </Typography>
                                                         </Box>
 

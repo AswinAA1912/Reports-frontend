@@ -56,6 +56,7 @@ import UserRights from "../settings/UserRights";
 import BatchExportScreen from "../settings/BatchExportScreen";
 import OverallItemwise from "../reports/Stock/OverallItemwise";
 import BatchwiseStockReport from "../reports/Stock/BatchwiseStockReport";
+import BatchwiseStockItemDetails from "../reports/Stock/BatchwiseStockItemDetails";
 import PurchaseDelivery from "../reports/Purchase/PurchaseDelivery";
 import PurchasePaymentReport from "../reports/Purchase/PurchasePaymentReport";
 import PurchaseItemPaymentReport from "../reports/Purchase/PurchaseItemPaymentReport";
@@ -841,6 +842,17 @@ const AppRouting: React.FC<AppRoutingProps> = ({
             <RequireAuth>
               <AppLayout fullWidth>
                 <BatchwiseStockReport />
+              </AppLayout>
+            </RequireAuth>
+          }
+        />
+
+        <Route
+          path="/batchwisestock/item-details"
+          element={
+            <RequireAuth>
+              <AppLayout fullWidth>
+                <BatchwiseStockItemDetails />
               </AppLayout>
             </RequireAuth>
           }

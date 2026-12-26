@@ -9,11 +9,15 @@ import {
     DialogActions,
     DialogContent,
     DialogTitle,
+    FormControl,
     FormControlLabel,
+    FormLabel,
     IconButton,
     Menu,
     MenuItem,
     Paper,
+    Radio,
+    RadioGroup,
     Switch,
     Table,
     TableBody,
@@ -31,6 +35,7 @@ import FunctionsIcon from "@mui/icons-material/Functions";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import {
     DndContext,
     PointerSensor,
@@ -264,6 +269,11 @@ const TurnoverRatioReport: React.FC = () => {
     const [tempToDate, setTempToDate] = useState(today);
     const [salesDivisor, setSalesDivisor] = useState<number | null>(null);
     const [tempSalesDivisor, setTempSalesDivisor] = useState<string>("");
+    const [godowns, setGodowns] = useState<{ Godown_Id: string | number; Godown_Name: string }[]>([]);
+    const [selectedGodownId, setSelectedGodownId] = useState<string>("");
+    const [tempSelectedGodownId, setTempSelectedGodownId] = useState<string>("");
+    const [zeroFilter, setZeroFilter] = useState<"withoutZero" | "withZero" | "all">("withoutZero");
+    const [tempZeroFilter, setTempZeroFilter] = useState<"withoutZero" | "withZero" | "all">("withoutZero");
     const [derivedColumns, setDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
     const [tempDerivedColumns, setTempDerivedColumns] = useState<DerivedColumnDefinition[]>([]);
     const [formulaDialogOpen, setFormulaDialogOpen] = useState(false);
@@ -289,18 +299,70 @@ const TurnoverRatioReport: React.FC = () => {
 
     const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
 
-    const loadData = useCallback(async (fromStr: string, toStr: string) => {
+    useEffect(() => {
+        let active = true;
+        TurnoverRatioReportService.getGodownMaster()
+            .then((res) => {
+                if (!active) return;
+                const list = Array.isArray(res.data?.data)
+                    ? res.data.data
+                    : Array.isArray(res.data)
+                        ? (res.data as any)
+                        : [];
+                const cleaned = list.filter(
+                    (g: any) =>
+                        g &&
+                        String(g.Godown_Id ?? "").trim() !== "" &&
+                        String(g.Godown_Id).trim() !== "0" &&
+                        String(g.Godown_Name ?? "").trim() !== ""
+                );
+                setGodowns(cleaned);
+            })
+            .catch((err) => {
+                console.error("Failed to load godown master:", err);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const godownDropdownOptions = useMemo(
+        () => [
+            { label: "All", value: "" },
+            ...godowns.map((g) => ({
+                label: g.Godown_Name,
+                value: String(g.Godown_Id),
+            })),
+        ],
+        [godowns]
+    );
+
+    const selectedGodownName = useMemo(() => {
+        if (!selectedGodownId) return "";
+        return (
+            godowns.find((g) => String(g.Godown_Id) === String(selectedGodownId))?.Godown_Name || ""
+        );
+    }, [godowns, selectedGodownId]);
+
+    const loadData = useCallback(async (fromStr: string, toStr: string, godownId: string) => {
         try {
             setLoading(true);
+            const hasGodown = Boolean(godownId && String(godownId).trim() !== "");
             const [salesRes, stockRes] = await Promise.all([
                 TurnoverRatioReportService.getSalesProducts({
                     Fromdate: fromStr,
                     Todate: toStr,
                 }),
-                TurnoverRatioReportService.getStorageStock({
-                    Fromdate: fromStr,
-                    Todate: toStr,
-                }),
+                hasGodown
+                    ? TurnoverRatioReportService.getStorageGodownwiseStock({
+                        Fromdate: fromStr,
+                        Todate: toStr,
+                        Godown_Id: godownId,
+                    })
+                    : TurnoverRatioReportService.getStorageStock({
+                        Fromdate: fromStr,
+                        Todate: toStr,
+                    }),
             ]);
             const salesList: TurnoverInventoryItem[] = Array.isArray(salesRes.data?.data)
                 ? salesRes.data.data
@@ -312,7 +374,7 @@ const TurnoverRatioReport: React.FC = () => {
                 : Array.isArray(stockRes.data)
                     ? (stockRes.data as any)
                     : [];
-            setRawItems(mergeSalesAndStockProducts(salesList, stockList));
+            setRawItems(mergeSalesAndStockProducts(salesList, stockList, hasGodown));
             setPage(1);
             setExpandedGroups({});
         } catch (err: any) {
@@ -325,8 +387,8 @@ const TurnoverRatioReport: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        loadData(fromDate, toDate);
-    }, [fromDate, toDate, loadData]);
+        loadData(fromDate, toDate, selectedGodownId);
+    }, [fromDate, toDate, selectedGodownId, loadData]);
 
     useEffect(() => {
         setColumns((prev) => {
@@ -410,8 +472,18 @@ const TurnoverRatioReport: React.FC = () => {
         [derivedColumns]
     );
 
+    const enabledNumericKeys = useMemo(() => {
+        const keys = columns.filter((c) => c.enabled && c.isNumeric).map((c) => c.key);
+        return keys.length > 0 ? keys : allNumericKeys;
+    }, [columns, allNumericKeys]);
+
     const filteredByHeaders = useMemo(() => {
         return computedRows.filter((row) => {
+            if (zeroFilter !== "all") {
+                const hasData = enabledNumericKeys.some((k) => Number((row as any)[k] ?? 0) !== 0);
+                if (zeroFilter === "withoutZero" && !hasData) return false;
+                if (zeroFilter === "withZero" && hasData) return false;
+            }
             for (const [key, vals] of Object.entries(columnFilters)) {
                 if (!vals || vals.length === 0) continue;
                 const cellVal = String((row as any)[key] ?? "");
@@ -419,7 +491,7 @@ const TurnoverRatioReport: React.FC = () => {
             }
             return true;
         });
-    }, [computedRows, columnFilters]);
+    }, [computedRows, columnFilters, zeroFilter, enabledNumericKeys]);
 
     const {
         sortConfig,
@@ -905,6 +977,8 @@ const TurnoverRatioReport: React.FC = () => {
                             setTempFromDate(fromDate);
                             setTempToDate(toDate);
                             setTempSalesDivisor(salesDivisor ? String(salesDivisor) : "");
+                            setTempSelectedGodownId(selectedGodownId);
+                            setTempZeroFilter(zeroFilter);
                             setTempDerivedColumns(derivedColumns);
                         }
                         return !prev;
@@ -915,6 +989,11 @@ const TurnoverRatioReport: React.FC = () => {
                 toDate={tempToDate}
                 onFromDateChange={setTempFromDate}
                 onToDateChange={setTempToDate}
+                dropdownLabel="Godown"
+                dropdownValue={tempSelectedGodownId}
+                dropdownOptions={godownDropdownOptions}
+                dropdownSearchable={true}
+                onDropdownChange={(val) => setTempSelectedGodownId(String(val ?? ""))}
                 onApply={() => {
                     const parsedDivisor = Number(tempSalesDivisor);
                     setSalesDivisor(
@@ -922,12 +1001,41 @@ const TurnoverRatioReport: React.FC = () => {
                     );
                     setDerivedColumns(tempDerivedColumns);
                     syncDerivedColumnsIntoTable(tempDerivedColumns);
+                    setSelectedGodownId(tempSelectedGodownId);
+                    setZeroFilter(tempZeroFilter);
                     setFromDate(tempFromDate);
                     setToDate(tempToDate);
                     setPage(1);
                     setDrawerOpen(false);
                 }}
             >
+                <FormControl sx={{ mt: 1, mb: 1.5, width: "100%" }}>
+                    <FormLabel sx={{ fontWeight: 600, fontSize: "0.82rem", color: "#1E3A8A" }}>
+                        Data Filter
+                    </FormLabel>
+                    <RadioGroup
+                        value={tempZeroFilter}
+                        onChange={(e) =>
+                            setTempZeroFilter(e.target.value as "withoutZero" | "withZero" | "all")
+                        }
+                    >
+                        <FormControlLabel
+                            value="withoutZero"
+                            control={<Radio size="small" />}
+                            label="Data without 0"
+                        />
+                        <FormControlLabel
+                            value="withZero"
+                            control={<Radio size="small" />}
+                            label="Data with 0"
+                        />
+                        <FormControlLabel
+                            value="all"
+                            control={<Radio size="small" />}
+                            label="All"
+                        />
+                    </RadioGroup>
+                </FormControl>
 
                 <Button
                     fullWidth
@@ -980,6 +1088,30 @@ const TurnoverRatioReport: React.FC = () => {
                     </Box>
                 ) : (
                     <>
+                        {selectedGodownName && (
+                            <Box
+                                sx={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                    px: 1.5,
+                                    py: 0.75,
+                                    bgcolor: "#eff6ff",
+                                    border: "1px solid #cbd5e1",
+                                    borderBottom: "none",
+                                }}
+                            >
+                                <Typography
+                                    sx={{
+                                        fontSize: "0.84rem",
+                                        fontWeight: 700,
+                                        color: "#1E3A8A",
+                                    }}
+                                >
+                                    Godown: {selectedGodownName}
+                                </Typography>
+                            </Box>
+                        )}
                         <TableContainer
                             component={Paper}
                             sx={{
@@ -1024,10 +1156,16 @@ const TurnoverRatioReport: React.FC = () => {
                                                         columnKey={col.key}
                                                         sortConfig={sortConfig}
                                                         onSort={handleSort}
+                                                        isFiltered={Boolean(columnFilters[col.key] || rangeFilter?.[col.key])}
                                                         onOpenFilter={(e) => openFilter(e, col.key)}
                                                     />
                                                 ) : (
-                                                    col.label
+                                                    <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.4 }}>
+                                                        <span>{col.label}</span>
+                                                        {columnFilters[col.key] !== undefined && (
+                                                            <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                        )}
+                                                    </Box>
                                                 )}
                                             </TableCell>
                                         ))}

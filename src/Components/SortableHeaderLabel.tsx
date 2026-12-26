@@ -3,6 +3,7 @@ import { Box } from "@mui/material";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 
 interface SortableHeaderLabelProps {
   label: string;
@@ -13,6 +14,7 @@ interface SortableHeaderLabelProps {
   disableLabelFilterClick?: boolean;
   aggregationMode?: "sum" | "avg";
   alwaysShowArrow?: boolean;
+  isFiltered?: boolean;
 }
 
 export const SortableHeaderLabel: React.FC<SortableHeaderLabelProps> = ({
@@ -24,6 +26,7 @@ export const SortableHeaderLabel: React.FC<SortableHeaderLabelProps> = ({
   disableLabelFilterClick = false,
   aggregationMode,
   alwaysShowArrow = false,
+  isFiltered = false,
 }) => {
   const isActive = sortConfig?.key === columnKey;
   const direction = sortConfig?.direction;
@@ -48,6 +51,7 @@ export const SortableHeaderLabel: React.FC<SortableHeaderLabelProps> = ({
         style={{ cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}
       >
         {label}
+        {isFiltered && <FilterAltIcon sx={{ fontSize: "0.9rem" }} />}
         {aggregationMode === "avg" && (
           <span
             style={{

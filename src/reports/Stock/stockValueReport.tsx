@@ -26,6 +26,7 @@ import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import UnfoldMoreIcon from "@mui/icons-material/UnfoldMore";
 import FunctionsIcon from "@mui/icons-material/Functions";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import dayjs from "dayjs";
 import { toast } from "react-toastify";
 import AppLayout, { useToggleMode } from "../../Layout/appLayout";
@@ -1309,17 +1310,8 @@ const StockValueReport: React.FC = () => {
                     }}
                 >
                     {label}
-                    {nameFilter && nameFilter.length > 0 && (
-                        <Box
-                            component="span"
-                            sx={{
-                                width: 6,
-                                height: 6,
-                                borderRadius: "50%",
-                                bgcolor: "#FACC15",
-                                display: "inline-block",
-                            }}
-                        />
+                    {nameFilter !== undefined && (
+                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
                     )}
                 </span>
                 <Box

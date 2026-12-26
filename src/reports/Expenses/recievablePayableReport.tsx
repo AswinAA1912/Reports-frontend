@@ -24,6 +24,7 @@ import KeyboardArrowRightIcon from "@mui/icons-material/KeyboardArrowRight";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import AddCircleOutlineIcon from "@mui/icons-material/AddCircleOutline";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import dayjs from "dayjs";
 import jsPDF from "jspdf";
 import { preparePdfForTamil, autoTableWithTamil } from "../../utils/tamilPdfHelper";
@@ -858,7 +859,12 @@ const OutstandingManagementReport: React.FC = () => {
                                     onClick={(e) => setAccountFilterAnchor(e.currentTarget)}
                                 >
                                     <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                                        <span>Account Name</span>
+                                        <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                                            <span>Account Name</span>
+                                            {selectedAccountNames !== undefined && (
+                                                <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                            )}
+                                        </Box>
                                         <Typography
                                             component="span"
                                             sx={{

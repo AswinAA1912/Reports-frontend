@@ -170,8 +170,65 @@ export const buildTurnoverRatioRows = (
 
 export const mergeSalesAndStockProducts = (
     salesItems: TurnoverInventoryItem[],
-    stockItems: TurnoverInventoryItem[]
+    stockItems: TurnoverInventoryItem[],
+    onlyGodownItems = false
 ): TurnoverInventoryItem[] => {
+    if (onlyGodownItems) {
+        if (!Array.isArray(stockItems) || stockItems.length === 0) return [];
+
+        const salesByProductId = new Map<string, TurnoverInventoryItem>();
+        if (Array.isArray(salesItems)) {
+            salesItems.forEach((item) => {
+                const pid = String(item.Product_Id ?? "").trim();
+                if (pid) {
+                    salesByProductId.set(pid, item);
+                }
+            });
+        }
+
+        const godownByProductId = new Map<string, TurnoverInventoryItem>();
+        stockItems.forEach((st) => {
+            const pid = String(st.Product_Id ?? "").trim();
+            if (!pid) return;
+            const prev = godownByProductId.get(pid);
+            if (!prev) {
+                godownByProductId.set(pid, {
+                    ...st,
+                    Bal_Qty: toSafeNumber(st.Bal_Qty),
+                });
+            } else {
+                prev.Bal_Qty = toSafeNumber(prev.Bal_Qty) + toSafeNumber(st.Bal_Qty);
+            }
+        });
+
+        return Array.from(godownByProductId.entries()).map(([pid, st]) => {
+            const sales = salesByProductId.get(pid);
+            return {
+                ...(sales ?? {}),
+                ...st,
+                Product_Id: st.Product_Id ?? sales?.Product_Id ?? pid,
+                stock_item_name: st.stock_item_name || st.Stock_Item || sales?.stock_item_name || "",
+                Brand: st.Brand ?? sales?.Brand ?? "",
+                Group_ST: st.Group_ST ?? sales?.Group_ST ?? "",
+                Stock_Group: st.Stock_Group ?? sales?.Stock_Group ?? "",
+                S_Sub_Group_1: st.S_Sub_Group_1 ?? sales?.S_Sub_Group_1 ?? "",
+                Grade_Item_Group: st.Grade_Item_Group ?? sales?.Grade_Item_Group ?? "",
+                Item_Name_Modified: st.Item_Name_Modified ?? sales?.Item_Name_Modified ?? "",
+                POS_Group: st.POS_Group ?? sales?.POS_Group ?? "",
+                POS_Item_Name: st.POS_Item_Name ?? sales?.POS_Item_Name ?? "",
+                Stock_Item: st.Stock_Item ?? sales?.Stock_Item ?? "",
+                Y1: sales?.Y1 ?? 0,
+                M6: sales?.M6 ?? 0,
+                M2: sales?.M2 ?? 0,
+                LM: sales?.LM ?? 0,
+                M3: sales?.M3 ?? 0,
+                M9: sales?.M9 ?? 0,
+                Total_Qty: sales?.Total_Qty ?? 0,
+                Bal_Qty: Number(toSafeNumber(st.Bal_Qty).toFixed(2)),
+            };
+        });
+    }
+
     const stockByProductId = new Map<string, number>();
 
     if (Array.isArray(stockItems)) {
@@ -206,4 +263,18 @@ export const TurnoverRatioReportService = {
             `${getBaseURL()}api/reports/storageStock/itemWiseMobile`,
             { params }
         ),
+    getStorageGodownwiseStock: (params?: {
+        Fromdate?: string;
+        Todate?: string;
+        Godown_Id?: string | number;
+    }) =>
+        axios.get<{ success?: boolean; data?: TurnoverInventoryItem[] }>(
+            `${getBaseURL()}api/reports/storageStock/godownitemWise`,
+            { params }
+        ),
+    getGodownMaster: () =>
+        axios.get<{
+            success?: boolean;
+            data?: { Godown_Id: string | number; Godown_Name: string }[];
+        }>(`${getBaseURL()}api/masters/godown`),
 };

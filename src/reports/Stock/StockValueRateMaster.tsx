@@ -23,6 +23,7 @@ import {
     Button,
 } from "@mui/material";
 import FunctionsIcon from "@mui/icons-material/Functions";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import dayjs from "dayjs";
 import HeaderFilterMenu from "../../Components/HeaderFilterMenu";
 import PageHeader from "../../Layout/PageHeader";
@@ -459,7 +460,12 @@ const StockValueRateMasterReport: React.FC = () => {
                                                 sx={{ color: "#fff", cursor: "pointer" }}
                                                 onClick={(e) => handleHeaderClick(e, "Product_Name")}
                                             >
-                                                Product Name
+                                                <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                                                    <span>Product Name</span>
+                                                    {columnFilters.Product_Name !== undefined && (
+                                                        <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                    )}
+                                                </Box>
                                             </TableCell>
                                             <TableCell sx={{ color: "#fff" }} align="right">
                                                 <SortableHeaderLabel

@@ -26,6 +26,7 @@ import {
 } from "@mui/material";
 import SettingsIcon from "@mui/icons-material/Settings";
 import GroupWorkIcon from "@mui/icons-material/GroupWork";
+import FilterAltIcon from "@mui/icons-material/FilterAlt";
 import DragIndicatorIcon from "@mui/icons-material/DragIndicator";
 import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
@@ -178,6 +179,8 @@ const DirectExpenseCostingReport: React.FC = () => {
     const [drawerOpen, setDrawerOpen] = useState(false);
     const [fromDate, setFromDate] = useState(today);
     const [toDate, setToDate] = useState(today);
+    const [headerDateFrom, setHeaderDateFrom] = useState(today);
+    const [headerDateTo, setHeaderDateTo] = useState(today);
 
     const [loading, setLoading] = useState(false);
     const [rows, setRows] = useState<DirectExpenseCostingRow[]>([]);
@@ -849,6 +852,7 @@ const DirectExpenseCostingReport: React.FC = () => {
                                                             columnKey={col.key}
                                                             sortConfig={sortConfig}
                                                             onSort={handleSort}
+                                                            isFiltered={columnFilters[col.key] !== undefined}
                                                             onOpenFilter={(e) => {
                                                                 setActiveFilterColumn(col.key);
                                                                 setColumnFilterAnchor(e.currentTarget);
@@ -866,10 +870,17 @@ const DirectExpenseCostingReport: React.FC = () => {
                                                             }}
                                                             onClick={(e) => {
                                                                 setActiveFilterColumn(col.key);
+                                                                if (col.key === "Date_Formatted") {
+                                                                    setHeaderDateFrom(fromDate);
+                                                                    setHeaderDateTo(toDate);
+                                                                }
                                                                 setColumnFilterAnchor(e.currentTarget);
                                                             }}
                                                         >
                                                             <span>{col.label}</span>
+                                                            {columnFilters[col.key] !== undefined && (
+                                                                <FilterAltIcon sx={{ fontSize: "0.9rem", color: "#fff" }} />
+                                                            )}
                                                         </Box>
                                                     )}
                                                 </TableCell>
@@ -1094,6 +1105,21 @@ const DirectExpenseCostingReport: React.FC = () => {
                         [activeFilterColumn]: selected,
                     }));
                     setPage(1);
+                }}
+                isDateColumn={activeFilterColumn === "Date_Formatted"}
+                dateFrom={headerDateFrom}
+                dateTo={headerDateTo}
+                onDateChange={({ from, to }) => {
+                    setHeaderDateFrom(from);
+                    setHeaderDateTo(to);
+                }}
+                onApplyDate={() => {
+                    const nextFrom = headerDateFrom || fromDate;
+                    const nextTo = headerDateTo || toDate;
+                    setFromDate(nextFrom);
+                    setToDate(nextTo);
+                    fetchData(nextFrom, nextTo);
+                    setColumnFilterAnchor(null);
                 }}
             />
 

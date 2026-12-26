@@ -1370,6 +1370,7 @@ const TripwiseReport: React.FC = () => {
                                                             columnKey={col.key}
                                                             sortConfig={numSortConfig}
                                                             onSort={handleNumSort}
+                                                            isFiltered={Boolean(numRangeFilter?.[col.key])}
                                                             onOpenFilter={(e) => openNumFilter(e, col.key)}
                                                         />
                                                     ) : (
